@@ -2,6 +2,9 @@ package com.kerenpandi.displayvirtual
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -20,6 +23,7 @@ class MainActivity : Activity() {
     private var displayId = -1
     private var downX = 0f
     private var downY = 0f
+    private val diagnosticLog = StringBuilder()
     private lateinit var status: TextView
     private lateinit var preview: TextView
     private lateinit var root: FrameLayout
@@ -32,6 +36,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(15, 20, 30)
         window.navigationBarColor = Color.rgb(15, 20, 30)
         buildUi()
+        addLog("APP", "Aplikasi dimulai; SDK=" + android.os.Build.VERSION.SDK_INT)
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         refreshStatus()
@@ -123,13 +128,17 @@ class MainActivity : Activity() {
     private fun action(label: String, run: () -> Unit) = Button(this).apply { text = label; textSize = 12f; setOnClickListener { run() } }
 
     private fun startDisplay() {
+        addLog("DISPLAY", "Start diminta; binder=" + ShizukuShell.available() + ", izin=" + ShizukuShell.granted())
         if (!ShizukuShell.available()) { showSettings(); toast("Jalankan Shizuku terlebih dahulu"); return }
         if (!ShizukuShell.granted()) { Shizuku.requestPermission(requestCode); return }
         Thread {
             val result = runCatching {
+                addLog("DISPLAY", "Mengirim perintah membuat overlay 720x1280/240")
                 ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
                 Thread.sleep(900)
-                displayId = dm.displays.firstOrNull { it.displayId != 0 }?.displayId ?: -1
+                val found = dm.displays.filter { it.displayId != 0 }
+                addLog("DISPLAY", "DisplayManager: " + found.joinToString { "id=" + it.displayId + ", name=" + it.name })
+                displayId = found.firstOrNull()?.displayId ?: -1
                 displayId
             }
             runOnUiThread {
@@ -143,6 +152,7 @@ class MainActivity : Activity() {
     }
 
     private fun stopDisplay() {
+        addLog("DISPLAY", "Stop diminta; izin=" + ShizukuShell.granted())
         if (!ShizukuShell.granted()) { showSettings(); return }
         Thread {
             val result = runCatching { ShizukuShell.run("settings put global overlay_display_devices null"); displayId = -1 }
@@ -155,15 +165,53 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
-        val items = arrayOf("Izin Shizuku / ADB", "Izin tampil di atas aplikasi (Overlay)", "Aktifkan Accessibility", "Refresh status izin")
+        val items = arrayOf("Izin Shizuku / ADB", "Izin tampil di atas aplikasi (Overlay)", "Aktifkan Accessibility", "Refresh status izin", "Log diagnosis • salin / hapus")
         android.app.AlertDialog.Builder(this).setTitle("Pengaturan & Perizinan").setItems(items) { _, which ->
             when (which) {
                 0 -> if (Shizuku.pingBinder()) { if (!ShizukuShell.granted()) Shizuku.requestPermission(requestCode) else toast("Shizuku sudah diizinkan") } else toast("Buka aplikasi Shizuku dan mulai service")
                 1 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 3 -> refreshStatus()
+                4 -> showDiagnosticLog()
             }
         }.setNegativeButton("Tutup", null).show()
+    }
+
+
+    private fun addLog(tag: String, message: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        synchronized(diagnosticLog) {
+            diagnosticLog.append("[").append(stamp).append("] ").append(tag).append(": ").append(message).append('\n')
+            if (diagnosticLog.length > 60000) diagnosticLog.delete(0, diagnosticLog.length - 60000)
+        }
+    }
+
+    private fun showDiagnosticLog() {
+        val logView = TextView(this).apply {
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(220, 230, 240))
+            setPadding(18, 12, 18, 12)
+            setTextIsSelectable(true)
+            text = synchronized(diagnosticLog) { diagnosticLog.toString().ifBlank { "Belum ada log diagnosis." } }
+        }
+        val scroll = ScrollView(this).apply { addView(logView); setBackgroundColor(Color.rgb(8, 12, 19)) }
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("Log Diagnosis").setView(scroll)
+            .setPositiveButton("Salin", null).setNeutralButton("Hapus", null).setNegativeButton("Tutup", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnosis", logView.text))
+                toast("Log disalin")
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                synchronized(diagnosticLog) { diagnosticLog.setLength(0) }
+                addLog("LOG", "Log dibersihkan oleh pengguna")
+                logView.text = synchronized(diagnosticLog) { diagnosticLog.toString() }
+                toast("Log dihapus")
+            }
+        }
+        dialog.show()
     }
 
     private fun refreshStatus() {
