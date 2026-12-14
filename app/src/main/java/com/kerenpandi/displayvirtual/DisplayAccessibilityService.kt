@@ -49,7 +49,23 @@ class DisplayAccessibilityService : AccessibilityService() {
             rootNode?.recycle()
             val titleMatches = title.contains("Overlay", ignoreCase = true) ||
                 title.contains("Overlay Display", ignoreCase = true) || nodeMatches
-            if (titleMatches && Build.VERSION.SDK_INT >= 21) {
+            val screen = resources.displayMetrics
+            val onPrimaryDisplay = Build.VERSION.SDK_INT < 30 || window.displayId == 0
+            // Android 15 / vendor ROMs often expose the floating Overlay Display window
+            // as an untitled TYPE_SYSTEM window, so title matching alone misses it.
+            val aspect = if (bounds.height() > 0) bounds.width().toFloat() / bounds.height() else 0f
+            val isUntitledMiniSystemWindow = title.isBlank() &&
+                window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                bounds.width() >= screen.widthPixels * 0.22f &&
+                bounds.width() <= screen.widthPixels * 0.85f &&
+                bounds.height() >= screen.heightPixels * 0.12f &&
+                bounds.height() <= screen.heightPixels * 0.75f &&
+                aspect in 0.55f..1.8f
+            val looksLikeMiniWindow = bounds.width() > 0 && bounds.height() > 0 &&
+                bounds.width() < screen.widthPixels * 0.95f &&
+                bounds.height() < screen.heightPixels * 0.95f
+            val overlayCandidate = titleMatches && looksLikeMiniWindow || isUntitledMiniSystemWindow
+            if (overlayCandidate && onPrimaryDisplay) {
                 val dockPrefs = getSharedPreferences("display_ui", MODE_PRIVATE)
                 val dock = Rect(
                     dockPrefs.getInt("dock_left", 0),
@@ -66,14 +82,8 @@ class DisplayAccessibilityService : AccessibilityService() {
                     removeMask()
                     return
                 }
-            }
-            val screen = resources.displayMetrics
-            val looksLikeMiniWindow = bounds.width() > 0 && bounds.height() > 0 &&
-                bounds.width() < screen.widthPixels * 0.95f &&
-                bounds.height() < screen.heightPixels * 0.95f
-            if (titleMatches && looksLikeMiniWindow &&
-                (Build.VERSION.SDK_INT < 30 || window.displayId == 0)) {
                 match = Rect(bounds)
+                log("ACCESSIBILITY_TARGET", "Mini overlay terdeteksi; title='$title' type=${window.type} bounds=$bounds; menutup selain area dock.")
                 break
             }
         }
