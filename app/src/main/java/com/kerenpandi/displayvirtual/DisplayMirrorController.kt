@@ -30,6 +30,8 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
         }
     }
 
+    fun isAttached(): Boolean = mirror != null
+
     fun release() {
         val leash = mirror ?: return
         try {
