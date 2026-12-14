@@ -158,23 +158,28 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
 
+        val inputTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val dock = TextView(this).apply {
-            text = "AREA DOCK OVERLAY MINI  •  seret jendela kecil ke sini"
+            text = "MINI\\nOVERLAY\\nDROP HERE"
             gravity = Gravity.CENTER
-            textSize = 10f
+            textSize = 8f
             setTextColor(Color.rgb(185, 200, 220))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(Color.rgb(13, 20, 31))
                 setStroke(dp(1), Color.rgb(72, 94, 125))
                 cornerRadius = dp(7).toFloat()
             }
-            setPadding(dp(5), 0, dp(5), 0)
-        }
-        inputCard.addView(dock, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(8) })
-
-        val inputTop = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            setOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                val location = IntArray(2)
+                view.getLocationOnScreen(location)
+                getSharedPreferences("display_ui", MODE_PRIVATE).edit()
+                    .putInt("dock_left", location[0]).putInt("dock_top", location[1])
+                    .putInt("dock_right", location[0] + view.width).putInt("dock_bottom", location[1] + view.height)
+                    .apply()
+            }
         }
         val pad = TextView(this).apply {
             text = "TOUCHPAD\\n\\nGeser = pointer   •   Ketuk = klik"
@@ -218,7 +223,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f))
+        inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(7) })
+        inputTop.addView(dock, LinearLayout.LayoutParams(dp(72), dp(72)))
         inputCard.addView(inputTop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
 
         val keyboard = LinearLayout(this).apply {
