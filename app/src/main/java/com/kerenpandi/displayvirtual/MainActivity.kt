@@ -186,6 +186,12 @@ class MainActivity : Activity() {
 
     private fun startDisplay() {
         addLog("DISPLAY", "Start diminta; binder=" + ShizukuShell.available() + ", izin=" + ShizukuShell.granted())
+        if (!isAccessibilityEnabled()) {
+            addLog("ACCESSIBILITY_REQUIRED", "Start ditahan agar jendela mini tidak tertinggal; layanan Accessibility belum aktif")
+            toast("Aktifkan Accessibility Display Virtual terlebih dahulu")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
         if (!ShizukuShell.available()) { showSettings(); toast("Jalankan Shizuku terlebih dahulu"); return }
         if (!ShizukuShell.granted()) { Shizuku.requestPermission(requestCode); return }
         bindMirrorUserService()
@@ -267,7 +273,7 @@ class MainActivity : Activity() {
     }
 
     private fun attachPendingMirror(id: Int) {
-        if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid) return
+        if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid || mirrorController.isAttached()) return
         val service = mirrorUserService
         if (service == null || !service.isBinderAlive) {
             preview.text = "Display aktif (ID $id)\\nMenunggu Shizuku UserService…"
@@ -317,6 +323,13 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun isAccessibilityEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val component = ComponentName(this, DisplayAccessibilityService::class.java)
+        return enabled.contains(component.flattenToShortString(), true) ||
+            enabled.contains(component.flattenToString(), true)
+    }
+
     private fun refreshStatus() {
         val sh = when {
             !ShizukuShell.available() -> "Shizuku: Binder belum terhubung"
@@ -324,10 +337,7 @@ class MainActivity : Activity() {
             else -> "Shizuku: terhubung • izin diperlukan"
         }
         val overlay = if (Settings.canDrawOverlays(this)) "Overlay: OK" else "Overlay: perlu izin"
-        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        val shortComponent = android.content.ComponentName(this, DisplayAccessibilityService::class.java).flattenToShortString()
-        val fullComponent = android.content.ComponentName(this, DisplayAccessibilityService::class.java).flattenToString()
-        val accessibility = enabled.contains(shortComponent, true) || enabled.contains(fullComponent, true)
+        val accessibility = isAccessibilityEnabled()
         status.text = sh + "   •   " + overlay + "   •   Accessibility: " + (if (accessibility) "OK" else "perlu aktif")
         addLog("STATUS", sh + "; " + overlay + "; Accessibility=" + accessibility + "; displayId=" + displayId)
     }
