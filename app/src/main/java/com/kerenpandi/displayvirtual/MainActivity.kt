@@ -101,10 +101,13 @@ class MainActivity : Activity() {
                         val id = displayId
                         if (id >= 0 && ShizukuShell.granted()) {
                             val w = 720; val h = 1280
-                            val x1 = (w / 2 + downX.toInt()).coerceIn(0, w - 1)
-                            val y1 = (h / 2 + downY.toInt()).coerceIn(0, h - 1)
-                            val x2 = (x1 + dx.toInt() * 3).coerceIn(0, w - 1)
-                            val y2 = (y1 + dy.toInt() * 3).coerceIn(0, h - 1)
+                            val padWidth = (pad.width.takeIf { it > 0 } ?: w).toFloat()
+                            val padHeight = (pad.height.takeIf { it > 0 } ?: h).toFloat()
+                            val x1 = (downX / padWidth * w).toInt().coerceIn(0, w - 1)
+                            val y1 = (downY / padHeight * h).toInt().coerceIn(0, h - 1)
+                            val x2 = (x1 + dx / padWidth * w).toInt().coerceIn(0, w - 1)
+                            val y2 = (y1 + dy / padHeight * h).toInt().coerceIn(0, h - 1)
+                            addLog("TRACKPAD", "Input display=$id; from=$x1,$y1 to=$x2,$y2")
                             Thread { runCatching { if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < 12) ShizukuShell.run("input -d $id tap $x1 $y1") else ShizukuShell.run("input -d $id swipe $x1 $y1 $x2 $y2 180") } }.start()
                         }
                         true
