@@ -249,7 +249,9 @@ class MainActivity : Activity() {
         }
         val overlay = if (Settings.canDrawOverlays(this)) "Overlay: OK" else "Overlay: perlu izin"
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        val accessibility = enabled.contains("$packageName/.DisplayAccessibilityService", true)
+        val shortComponent = android.content.ComponentName(this, DisplayAccessibilityService::class.java).flattenToShortString()
+        val fullComponent = android.content.ComponentName(this, DisplayAccessibilityService::class.java).flattenToString()
+        val accessibility = enabled.contains(shortComponent, true) || enabled.contains(fullComponent, true)
         status.text = sh + "   •   " + overlay + "   •   Accessibility: " + (if (accessibility) "OK" else "perlu aktif")
         addLog("STATUS", sh + "; " + overlay + "; Accessibility=" + accessibility + "; displayId=" + displayId)
     }
