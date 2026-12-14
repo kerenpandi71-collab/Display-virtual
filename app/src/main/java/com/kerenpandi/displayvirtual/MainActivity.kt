@@ -172,14 +172,14 @@ class MainActivity : Activity() {
                 setStroke(dp(1), Color.rgb(72, 94, 125))
                 cornerRadius = dp(7).toFloat()
             }
-            setOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            addOnLayoutChangeListener(View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                 val location = IntArray(2)
                 view.getLocationOnScreen(location)
                 getSharedPreferences("display_ui", MODE_PRIVATE).edit()
                     .putInt("dock_left", location[0]).putInt("dock_top", location[1])
                     .putInt("dock_right", location[0] + view.width).putInt("dock_bottom", location[1] + view.height)
                     .apply()
-            }
+            })
         }
         val pad = TextView(this).apply {
             text = "TOUCHPAD\\n\\nGeser = pointer   •   Ketuk = klik"
