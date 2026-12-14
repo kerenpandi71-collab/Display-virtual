@@ -5,7 +5,10 @@ import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ComponentName
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.IBinder
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
@@ -33,7 +36,33 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { addLog("SHIZUKU", "Binder tersambung"); refreshStatus() } }
-    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { addLog("SHIZUKU", "Binder terputus"); refreshStatus() } }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { mirrorUserService = null; addLog("SHIZUKU", "Binder terputus"); refreshStatus() } }
+    private var mirrorUserService: IBinder? = null
+    private val mirrorServiceArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(this, DisplayMirrorUserService::class.java))
+            .processNameSuffix("display-mirror")
+            .tag("display-virtual-wms-mirror")
+            .version(2)
+            .daemon(false)
+    }
+    private val mirrorServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            mirrorUserService = service
+            val readFramebuffer = runCatching {
+                Shizuku.checkRemotePermission("android.permission.READ_FRAME_BUFFER") == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+            addLog("MIRROR_SERVICE", "UserService tersambung; READ_FRAME_BUFFER=$readFramebuffer")
+            runOnUiThread {
+                if (pendingMirrorDisplayId >= 0) attachPendingMirror(pendingMirrorDisplayId)
+                refreshStatus()
+            }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            mirrorUserService = null
+            addLog("MIRROR_SERVICE", "UserService terputus")
+            runOnUiThread { refreshStatus() }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +97,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         mirrorController.release()
+        if (mirrorUserService != null && ShizukuShell.available()) {
+            runCatching { Shizuku.unbindUserService(mirrorServiceArgs, mirrorServiceConnection, true) }
+            mirrorUserService = null
+        }
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         super.onDestroy()
@@ -155,15 +188,18 @@ class MainActivity : Activity() {
         addLog("DISPLAY", "Start diminta; binder=" + ShizukuShell.available() + ", izin=" + ShizukuShell.granted())
         if (!ShizukuShell.available()) { showSettings(); toast("Jalankan Shizuku terlebih dahulu"); return }
         if (!ShizukuShell.granted()) { Shizuku.requestPermission(requestCode); return }
+        bindMirrorUserService()
         Thread {
             val result = runCatching {
                 addLog("DISPLAY", "Mengirim perintah membuat overlay 720x1280/240")
                 val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
-                val found = dm.displays.filter { it.displayId != 0 }
-                addLog("DISPLAY", "DisplayManager: " + found.joinToString { "id=" + it.displayId + ", name=" + it.name })
-                displayId = found.firstOrNull()?.displayId ?: -1
+                val allExternal = dm.displays.filter { it.displayId != 0 }
+                addLog("DISPLAY", "DisplayManager: " + allExternal.joinToString { "id=" + it.displayId + ", name=" + it.name })
+                val overlay = allExternal.firstOrNull { it.name.contains("Overlay", true) }
+                    ?: allExternal.singleOrNull()
+                displayId = overlay?.displayId ?: -1
                 displayId
             }
             runOnUiThread {
@@ -190,8 +226,13 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 result.onSuccess {
+                pendingMirrorDisplayId = -1
                 mirrorController.release()
                 preview.text = "Virtual Display dihentikan"
+                if (mirrorUserService != null) {
+                    runCatching { Shizuku.unbindUserService(mirrorServiceArgs, mirrorServiceConnection, true) }
+                    mirrorUserService = null
+                }
                 toast("Display dihentikan")
             }
                     .onFailure { toast(it.message ?: "Gagal menghentikan display") }
@@ -214,10 +255,27 @@ class MainActivity : Activity() {
     }
 
 
+    private fun bindMirrorUserService() {
+        if (mirrorUserService?.isBinderAlive == true) return
+        try {
+            addLog("MIRROR_SERVICE", "Memulai UserService dengan identitas Shizuku shell")
+            Shizuku.bindUserService(mirrorServiceArgs, mirrorServiceConnection)
+        } catch (t: Throwable) {
+            addLog("MIRROR_SERVICE_ERROR", android.util.Log.getStackTraceString(t))
+            toast("Gagal memulai Shizuku UserService")
+        }
+    }
+
     private fun attachPendingMirror(id: Int) {
         if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid) return
-        val attached = mirrorController.attach(id, mirrorView)
-        preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror ditolak ROM. Buka Log Diagnosis."
+        val service = mirrorUserService
+        if (service == null || !service.isBinderAlive) {
+            preview.text = "Display aktif (ID $id)\\nMenunggu Shizuku UserService…"
+            addLog("MIRROR_WAIT", "Display=$id menunggu binder UserService")
+            return
+        }
+        val attached = mirrorController.attach(id, mirrorView, service)
+        preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror gagal. Buka Log Diagnosis."
     }
 
     private fun addLog(tag: String, message: String) {
