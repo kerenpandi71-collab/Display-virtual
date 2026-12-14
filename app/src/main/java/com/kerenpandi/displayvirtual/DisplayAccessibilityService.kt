@@ -20,6 +20,8 @@ class DisplayAccessibilityService : AccessibilityService() {
     private var mask: View? = null
     private var lastBounds: Rect? = null
     private var lastReport = ""
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingMaskRemoval: Runnable? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -73,10 +75,12 @@ class DisplayAccessibilityService : AccessibilityService() {
                     dockPrefs.getInt("dock_right", 0),
                     dockPrefs.getInt("dock_bottom", 0)
                 )
-                val fitsDock = dock.width() > 0 && dock.height() > 0 &&
-                    dock.contains(bounds.centerX(), bounds.centerY()) &&
-                    bounds.width() <= dock.width() * 1.35f &&
-                    bounds.height() <= dock.height() * 1.35f
+                val intersection = Rect(dock)
+                intersection.intersect(bounds)
+                val overlap = if (bounds.width() > 0 && bounds.height() > 0)
+                    intersection.width().toFloat() * intersection.height() / (bounds.width().toFloat() * bounds.height())
+                else 0f
+                val fitsDock = dock.width() > 0 && dock.height() > 0 && overlap >= 0.12f
                 if (fitsDock) {
                     log("ACCESSIBILITY_DOCK", "Mini overlay berada di area dock; jendela dibiarkan terlihat. bounds=$bounds dock=$dock")
                     removeMask()
@@ -93,9 +97,24 @@ class DisplayAccessibilityService : AccessibilityService() {
             lastReport = summary
         }
         if (match == null) {
-            removeMask()
+            // Window enumeration briefly drops the floating display during app/task
+            // transitions on this ROM. Keep the last cover briefly to avoid flashing.
+            if (mask != null && pendingMaskRemoval == null) {
+                val removal = Runnable {
+                    pendingMaskRemoval = null
+                    if (lastBounds != null) {
+                        removeMask()
+                        log("ACCESSIBILITY_MASK", "Overlay tidak muncul kembali setelah jeda transisi; mask dilepas.")
+                    }
+                }
+                pendingMaskRemoval = removal
+                handler.postDelayed(removal, 1800L)
+                log("ACCESSIBILITY_MASK", "Jendela overlay sementara tidak terdeteksi; mask dipertahankan 1800ms.")
+            }
             return
         }
+        pendingMaskRemoval?.let { handler.removeCallbacks(it) }
+        pendingMaskRemoval = null
         showMask(match!!)
     }
 
@@ -129,6 +148,8 @@ class DisplayAccessibilityService : AccessibilityService() {
     }
 
     private fun removeMask() {
+        pendingMaskRemoval?.let { handler.removeCallbacks(it) }
+        pendingMaskRemoval = null
         val view = mask ?: return
         runCatching { windowManager?.removeView(view) }
         mask = null
