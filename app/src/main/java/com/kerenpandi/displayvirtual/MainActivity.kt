@@ -1,0 +1,162 @@
+package com.kerenpandi.displayvirtual
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.graphics.Color
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.*
+import rikka.shizuku.Shizuku
+
+class MainActivity : Activity() {
+    private val requestCode = 710
+    private var displayId = -1
+    private var downX = 0f
+    private var downY = 0f
+    private lateinit var status: TextView
+    private lateinit var preview: TextView
+    private lateinit var root: FrameLayout
+    private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(15, 20, 30)
+        window.navigationBarColor = Color.rgb(15, 20, 30)
+        buildUi()
+        refreshStatus()
+        Shizuku.addRequestPermissionResultListener { code, result ->
+            if (code == requestCode) { refreshStatus(); toast(if (result == PackageManager.PERMISSION_GRANTED) "Shizuku diizinkan" else "Izin Shizuku ditolak") }
+        }
+    }
+
+    private fun buildUi() {
+        root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) }
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18, 14, 18, 18) }
+        column.addView(TextView(this).apply { text = "DISPLAY VIRTUAL"; textSize = 21f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD })
+        status = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(160, 180, 205)); setPadding(0, 6, 0, 12) }
+        column.addView(status)
+        val screenCard = panel()
+        screenCard.addView(TextView(this).apply { text = "VIRTUAL DISPLAY  •  PREVIEW"; setTextColor(Color.rgb(160, 195, 255)); textSize = 11f; typeface = Typeface.DEFAULT_BOLD })
+        preview = TextView(this).apply {
+            text = "Belum ada Virtual Display\nTekan MULAI DISPLAY"
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textSize = 17f
+            setTextColor(Color.LTGRAY)
+            setBackgroundColor(Color.rgb(5, 8, 14))
+        }
+        screenCard.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
+        column.addView(screenCard, LinearLayout.LayoutParams(-1, 0, 5f).apply { bottomMargin = 12 })
+
+        val trackCard = panel()
+        trackCard.addView(TextView(this).apply { text = "LAPTOP TRACKPAD"; setTextColor(Color.rgb(160,195,255)); textSize = 11f; typeface = Typeface.DEFAULT_BOLD })
+        val pad = TextView(this).apply {
+            text = "AREA TRACKPAD\nGeser untuk menggerakkan pointer • Ketuk untuk klik"
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textSize = 13f
+            setTextColor(Color.rgb(205,215,230))
+            setBackgroundColor(Color.rgb(28,36,50))
+            setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = event.x - downX; val dy = event.y - downY
+                        val id = displayId
+                        if (id >= 0 && ShizukuShell.granted()) {
+                            val w = 720; val h = 1280
+                            val x1 = (w / 2 + downX.toInt()).coerceIn(0, w - 1)
+                            val y1 = (h / 2 + downY.toInt()).coerceIn(0, h - 1)
+                            val x2 = (x1 + dx.toInt() * 3).coerceIn(0, w - 1)
+                            val y2 = (y1 + dy.toInt() * 3).coerceIn(0, h - 1)
+                            Thread { runCatching { if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < 12) ShizukuShell.run("input -d $id tap $x1 $y1") else ShizukuShell.run("input -d $id swipe $x1 $y1 $x2 $y2 180") } }.start()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        trackCard.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
+        column.addView(trackCard, LinearLayout.LayoutParams(-1, 0, 3f).apply { bottomMargin = 12 })
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, 52, 1f).apply { marginEnd = 6 })
+        actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, 52, 1f).apply { marginStart = 6 })
+        column.addView(actions)
+        root.addView(column, FrameLayout.LayoutParams(-1, -1))
+        val fab = TextView(this).apply {
+            text = "⚙"; textSize = 24f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(48, 92, 160)); elevation = 12f
+            setOnClickListener { showSettings() }
+        }
+        val fabSize = (56 * resources.displayMetrics.density).toInt()
+        root.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply { setMargins(0,0,26,94) })
+        setContentView(root)
+    }
+
+    private fun panel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(14, 12, 14, 12); setBackgroundColor(Color.rgb(22, 29, 42))
+    }
+    private fun action(label: String, run: () -> Unit) = Button(this).apply { text = label; textSize = 12f; setOnClickListener { run() } }
+
+    private fun startDisplay() {
+        if (!ShizukuShell.available()) { showSettings(); toast("Jalankan Shizuku terlebih dahulu"); return }
+        if (!ShizukuShell.granted()) { Shizuku.requestPermission(requestCode); return }
+        Thread {
+            val result = runCatching {
+                ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
+                Thread.sleep(900)
+                displayId = dm.displays.firstOrNull { it.displayId != 0 }?.displayId ?: -1
+                displayId
+            }
+            runOnUiThread {
+                result.onSuccess { id ->
+                    preview.text = if (id >= 0) "Virtual Display aktif\nDisplay ID: $id\n720 × 1280  •  240 dpi\n\nLayar virtual dikelola sistem Android."
+                    else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
+                    refreshStatus()
+                }.onFailure { preview.text = it.message ?: "Gagal membuat display"; refreshStatus() }
+            }
+        }.start()
+    }
+
+    private fun stopDisplay() {
+        if (!ShizukuShell.granted()) { showSettings(); return }
+        Thread {
+            val result = runCatching { ShizukuShell.run("settings put global overlay_display_devices null"); displayId = -1 }
+            runOnUiThread {
+                result.onSuccess { preview.text = "Virtual Display dihentikan"; toast("Display dihentikan") }
+                    .onFailure { toast(it.message ?: "Gagal menghentikan display") }
+                refreshStatus()
+            }
+        }.start()
+    }
+
+    private fun showSettings() {
+        val items = arrayOf("Izin Shizuku / ADB", "Izin tampil di atas aplikasi (Overlay)", "Aktifkan Accessibility", "Refresh status izin")
+        android.app.AlertDialog.Builder(this).setTitle("Pengaturan & Perizinan").setItems(items) { _, which ->
+            when (which) {
+                0 -> if (Shizuku.pingBinder()) { if (!ShizukuShell.granted()) Shizuku.requestPermission(requestCode) else toast("Shizuku sudah diizinkan") } else toast("Buka aplikasi Shizuku dan mulai service")
+                1 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                3 -> refreshStatus()
+            }
+        }.setNegativeButton("Tutup", null).show()
+    }
+
+    private fun refreshStatus() {
+        val sh = if (ShizukuShell.available()) if (ShizukuShell.granted()) "Shizuku: diizinkan" else "Shizuku: perlu izin" else "Shizuku: tidak aktif"
+        val overlay = if (Settings.canDrawOverlays(this)) "Overlay: OK" else "Overlay: perlu izin"
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val accessibility = enabled.contains("$packageName/.DisplayAccessibilityService", true)
+        status.text = sh + "   •   " + overlay + "   •   Accessibility: " + (if (accessibility) "OK" else "perlu aktif")
+    }
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+}
