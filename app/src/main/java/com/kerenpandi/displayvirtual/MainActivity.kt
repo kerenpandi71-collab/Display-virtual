@@ -236,7 +236,7 @@ class MainActivity : Activity() {
         bottomLetters.addView(keyButton("⌫", 67), LinearLayout.LayoutParams(0, dp(38), 1.25f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
         keyboard.addView(bottomLetters)
         val special = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        special.addView(keyButton("?123", 77), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        special.addView(keyButton("?123", 63), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
         special.addView(keyButton(",", 55), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
         special.addView(keyButton("SPACE", 62), LinearLayout.LayoutParams(0, dp(40), 4f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
         special.addView(keyButton(".", 56), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
