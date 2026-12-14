@@ -44,8 +44,11 @@ class DisplayAccessibilityService : AccessibilityService() {
             val title = window.title?.toString().orEmpty()
             val bounds = Rect().also { window.getBoundsInScreen(it) }
             summaries += "title='$title' type=${window.type} display=${if (Build.VERSION.SDK_INT >= 30) window.displayId else 0} bounds=$bounds"
+            val rootNode = runCatching { window.root }.getOrNull()
+            val nodeMatches = runCatching { rootNode?.findAccessibilityNodeInfosByText("Overlay")?.isNotEmpty() == true }.getOrDefault(false)
+            rootNode?.recycle()
             val titleMatches = title.contains("Overlay", ignoreCase = true) ||
-                title.contains("Overlay Display", ignoreCase = true)
+                title.contains("Overlay Display", ignoreCase = true) || nodeMatches
             val screen = resources.displayMetrics
             val looksLikeMiniWindow = bounds.width() > 0 && bounds.height() > 0 &&
                 bounds.width() < screen.widthPixels * 0.95f &&
