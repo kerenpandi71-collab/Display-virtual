@@ -49,6 +49,24 @@ class DisplayAccessibilityService : AccessibilityService() {
             rootNode?.recycle()
             val titleMatches = title.contains("Overlay", ignoreCase = true) ||
                 title.contains("Overlay Display", ignoreCase = true) || nodeMatches
+            if (titleMatches && Build.VERSION.SDK_INT >= 21) {
+                val dockPrefs = getSharedPreferences("display_ui", MODE_PRIVATE)
+                val dock = Rect(
+                    dockPrefs.getInt("dock_left", 0),
+                    dockPrefs.getInt("dock_top", 0),
+                    dockPrefs.getInt("dock_right", 0),
+                    dockPrefs.getInt("dock_bottom", 0)
+                )
+                val fitsDock = dock.width() > 0 && dock.height() > 0 &&
+                    dock.contains(bounds.centerX(), bounds.centerY()) &&
+                    bounds.width() <= dock.width() * 1.35f &&
+                    bounds.height() <= dock.height() * 1.35f
+                if (fitsDock) {
+                    log("ACCESSIBILITY_DOCK", "Mini overlay berada di area dock; jendela dibiarkan terlihat. bounds=$bounds dock=$dock")
+                    removeMask()
+                    return
+                }
+            }
             val screen = resources.displayMetrics
             val looksLikeMiniWindow = bounds.width() > 0 && bounds.height() > 0 &&
                 bounds.width() < screen.widthPixels * 0.95f &&
