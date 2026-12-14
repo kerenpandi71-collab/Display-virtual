@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
@@ -28,6 +30,14 @@ class MainActivity : Activity() {
     private var pendingMirrorDisplayId = -1
     private var downX = 0f
     private var downY = 0f
+    private var previewDownX = 0f
+    private var previewDownY = 0f
+    private var mirrorSourceWidth = 1080
+    private var mirrorSourceHeight = 1080
+    private var pointerX = 0f
+    private var pointerY = 0f
+    private var pointerVisible = false
+    private lateinit var pointerOverlay: View
     private val diagnosticLog = StringBuilder()
     private lateinit var status: TextView
     private lateinit var preview: TextView
@@ -147,6 +157,30 @@ class MainActivity : Activity() {
         }
         previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        pointerOverlay = object : View(this) {
+            private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat() }
+            private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(45, 145, 255); style = Paint.Style.FILL }
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                if (!pointerVisible) return
+                val x = pointerX
+                val y = pointerY
+                val radius = dp(9).toFloat()
+                canvas.drawCircle(x, y, radius, ring)
+                canvas.drawCircle(x, y, dp(2).toFloat(), dot)
+                canvas.drawLine(x - dp(14), y, x - radius, y, ring)
+                canvas.drawLine(x + radius, y, x + dp(14), y, ring)
+                canvas.drawLine(x, y - dp(14), x, y - radius, ring)
+                canvas.drawLine(x, y + radius, x, y + dp(14), ring)
+            }
+        }.apply {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            visibility = View.GONE
+        }
+        previewFrame.addView(pointerOverlay, FrameLayout.LayoutParams(-1, -1))
+        mirrorView.setOnTouchListener { _, event -> handlePreviewTouch(event) }
         val squareSize = (resources.displayMetrics.widthPixels - dp(52)).coerceAtLeast(dp(220))
         screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, squareSize).apply { topMargin = dp(9) })
         content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
@@ -224,7 +258,7 @@ class MainActivity : Activity() {
             }
         }
         inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(7) })
-        inputTop.addView(dock, LinearLayout.LayoutParams(dp(72), dp(72)))
+        inputTop.addView(dock, LinearLayout.LayoutParams(dp(92), dp(92)))
         inputCard.addView(inputTop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
 
         val keyboard = LinearLayout(this).apply {
@@ -432,8 +466,56 @@ class MainActivity : Activity() {
         }
         display.getRealMetrics(metrics)
         addLog("MIRROR_GEOMETRY", "Source=${metrics.widthPixels}x${metrics.heightPixels}; target=${mirrorView.width}x${mirrorView.height}")
+        mirrorSourceWidth = metrics.widthPixels
+        mirrorSourceHeight = metrics.heightPixels
         val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
+        if (attached) { preview.visibility = View.GONE; addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif") } else preview.visibility = View.VISIBLE
         preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror gagal. Buka Log Diagnosis."
+    }
+
+    private fun handlePreviewTouch(event: MotionEvent): Boolean {
+        val id = displayId
+        if (id < 0 || !ShizukuShell.granted()) return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                previewDownX = event.x; previewDownY = event.y
+                pointerX = event.x; pointerY = event.y; pointerVisible = true
+                pointerOverlay.visibility = View.VISIBLE; pointerOverlay.invalidate(); return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                pointerX = event.x; pointerY = event.y; pointerOverlay.invalidate(); return true
+            }
+            MotionEvent.ACTION_UP -> {
+                pointerX = event.x; pointerY = event.y; pointerOverlay.invalidate()
+                val start = previewToDisplay(previewDownX, previewDownY)
+                val end = previewToDisplay(event.x, event.y)
+                val distance = kotlin.math.abs(event.x - previewDownX) + kotlin.math.abs(event.y - previewDownY)
+                val duration = (event.eventTime - event.downTime).coerceIn(80L, 900L)
+                Thread {
+                    runCatching {
+                        if (distance < dp(10)) {
+                            ShizukuShell.run("input -d " + id + " tap " + end.first + " " + end.second)
+                            addLog("PREVIEW_TOUCH", "Tap display=" + id + " x=" + end.first + " y=" + end.second)
+                        } else {
+                            ShizukuShell.run("input -d " + id + " swipe " + start.first + " " + start.second + " " + end.first + " " + end.second + " " + duration)
+                            addLog("PREVIEW_TOUCH", "Drag display=" + id + " from=" + start.first + "," + start.second + " to=" + end.first + "," + end.second + " duration=" + duration + "ms")
+                        }
+                    }.onFailure { addLog("PREVIEW_TOUCH_ERROR", android.util.Log.getStackTraceString(it)) }
+                }.start()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return true
+    }
+
+    private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {
+        val scale = minOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
+        val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
+        val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
+        val mappedX = ((x - left) / scale).toInt().coerceIn(0, mirrorSourceWidth - 1)
+        val mappedY = ((y - top) / scale).toInt().coerceIn(0, mirrorSourceHeight - 1)
+        return mappedX to mappedY
     }
 
     private fun addLog(tag: String, message: String) {
