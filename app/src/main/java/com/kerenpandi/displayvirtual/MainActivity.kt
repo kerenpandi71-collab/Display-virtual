@@ -24,16 +24,31 @@ class MainActivity : Activity() {
     private lateinit var preview: TextView
     private lateinit var root: FrameLayout
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { refreshStatus() } }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { refreshStatus() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(15, 20, 30)
         window.navigationBarColor = Color.rgb(15, 20, 30)
         buildUi()
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
         refreshStatus()
         Shizuku.addRequestPermissionResultListener { code, result ->
             if (code == requestCode) { refreshStatus(); toast(if (result == PackageManager.PERMISSION_GRANTED) "Shizuku diizinkan" else "Izin Shizuku ditolak") }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(binderReceivedListener)
+        Shizuku.removeBinderDeadListener(binderDeadListener)
+        super.onDestroy()
     }
 
     private fun buildUi() {
@@ -152,7 +167,11 @@ class MainActivity : Activity() {
     }
 
     private fun refreshStatus() {
-        val sh = if (ShizukuShell.available()) if (ShizukuShell.granted()) "Shizuku: diizinkan" else "Shizuku: perlu izin" else "Shizuku: tidak aktif"
+        val sh = when {
+            !ShizukuShell.available() -> "Shizuku: Binder belum terhubung"
+            ShizukuShell.granted() -> "Shizuku: terhubung • izin diberikan"
+            else -> "Shizuku: terhubung • izin diperlukan"
+        }
         val overlay = if (Settings.canDrawOverlays(this)) "Overlay: OK" else "Overlay: perlu izin"
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val accessibility = enabled.contains("$packageName/.DisplayAccessibilityService", true)
