@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.SurfaceView
 import android.widget.*
 import rikka.shizuku.Shizuku
 
@@ -26,6 +27,8 @@ class MainActivity : Activity() {
     private val diagnosticLog = StringBuilder()
     private lateinit var status: TextView
     private lateinit var preview: TextView
+    private lateinit var mirrorView: SurfaceView
+    private lateinit var mirrorController: DisplayMirrorController
     private lateinit var root: FrameLayout
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { refreshStatus() } }
@@ -36,6 +39,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(15, 20, 30)
         window.navigationBarColor = Color.rgb(15, 20, 30)
         buildUi()
+        mirrorController = DisplayMirrorController(::addLog)
         addLog("APP", "Aplikasi dimulai; SDK=" + android.os.Build.VERSION.SDK_INT)
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -51,6 +55,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mirrorController.release()
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         super.onDestroy()
@@ -64,15 +69,19 @@ class MainActivity : Activity() {
         column.addView(status)
         val screenCard = panel()
         screenCard.addView(TextView(this).apply { text = "VIRTUAL DISPLAY  •  PREVIEW"; setTextColor(Color.rgb(160, 195, 255)); textSize = 11f; typeface = Typeface.DEFAULT_BOLD })
+        val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 8, 14)) }
+        mirrorView = SurfaceView(this)
         preview = TextView(this).apply {
-            text = "Belum ada Virtual Display\nTekan MULAI DISPLAY"
+            text = "Belum ada Virtual Display\\nTekan MULAI DISPLAY"
             gravity = Gravity.CENTER
             textAlignment = View.TEXT_ALIGNMENT_CENTER
             textSize = 17f
             setTextColor(Color.LTGRAY)
-            setBackgroundColor(Color.rgb(5, 8, 14))
+            setBackgroundColor(Color.TRANSPARENT)
         }
-        screenCard.addView(preview, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
+        previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
+        previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
         column.addView(screenCard, LinearLayout.LayoutParams(-1, 0, 5f).apply { bottomMargin = 12 })
 
         val trackCard = panel()
@@ -143,8 +152,11 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 result.onSuccess { id ->
-                    preview.text = if (id >= 0) "Virtual Display aktif\nDisplay ID: $id\n720 × 1280  •  240 dpi\n\nLayar virtual dikelola sistem Android."
-                    else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
+                    preview.text = if (id >= 0) "Mencoba mirror Display ID: $id…" else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
+                    if (id >= 0) mirrorView.post {
+                        val attached = mirrorController.attach(id, mirrorView)
+                        if (attached) preview.text = "" else preview.text = "Display aktif (ID $id)\\nMirror ditolak ROM. Buka Log Diagnosis."
+                    }
                     refreshStatus()
                 }.onFailure { preview.text = it.message ?: "Gagal membuat display"; refreshStatus() }
             }
@@ -157,7 +169,11 @@ class MainActivity : Activity() {
         Thread {
             val result = runCatching { ShizukuShell.run("settings put global overlay_display_devices null"); displayId = -1 }
             runOnUiThread {
-                result.onSuccess { preview.text = "Virtual Display dihentikan"; toast("Display dihentikan") }
+                result.onSuccess {
+                mirrorController.release()
+                preview.text = "Virtual Display dihentikan"
+                toast("Display dihentikan")
+            }
                     .onFailure { toast(it.message ?: "Gagal menghentikan display") }
                 refreshStatus()
             }
