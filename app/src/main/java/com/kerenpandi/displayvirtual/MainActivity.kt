@@ -424,7 +424,15 @@ class MainActivity : Activity() {
             addLog("MIRROR_WAIT", "Display=$id menunggu binder UserService")
             return
         }
-        val attached = mirrorController.attach(id, mirrorView, service)
+        val display = dm.getDisplay(id)
+        val metrics = android.util.DisplayMetrics()
+        if (display == null) {
+            addLog("MIRROR_ERROR", "Display $id hilang sebelum mirror dipasang")
+            return
+        }
+        display.getRealMetrics(metrics)
+        addLog("MIRROR_GEOMETRY", "Source=${metrics.widthPixels}x${metrics.heightPixels}; target=${mirrorView.width}x${mirrorView.height}")
+        val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
         preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror gagal. Buka Log Diagnosis."
     }
 
