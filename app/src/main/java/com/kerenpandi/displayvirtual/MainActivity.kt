@@ -31,8 +31,8 @@ class MainActivity : Activity() {
     private lateinit var mirrorController: DisplayMirrorController
     private lateinit var root: FrameLayout
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { refreshStatus() } }
-    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { refreshStatus() } }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { addLog("SHIZUKU", "Binder tersambung"); refreshStatus() } }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { addLog("SHIZUKU", "Binder terputus"); refreshStatus() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,7 +45,7 @@ class MainActivity : Activity() {
         Shizuku.addBinderDeadListener(binderDeadListener)
         refreshStatus()
         Shizuku.addRequestPermissionResultListener { code, result ->
-            if (code == requestCode) { refreshStatus(); toast(if (result == PackageManager.PERMISSION_GRANTED) "Shizuku diizinkan" else "Izin Shizuku ditolak") }
+            if (code == requestCode) { addLog("SHIZUKU", "Hasil permintaan izin=$result"); refreshStatus(); toast(if (result == PackageManager.PERMISSION_GRANTED) "Shizuku diizinkan" else "Izin Shizuku ditolak") }
         }
     }
 
@@ -146,8 +146,9 @@ class MainActivity : Activity() {
         Thread {
             val result = runCatching {
                 addLog("DISPLAY", "Mengirim perintah membuat overlay 720x1280/240")
-                ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
-                Thread.sleep(900)
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
+                addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
+                Thread.sleep(1200)
                 val found = dm.displays.filter { it.displayId != 0 }
                 addLog("DISPLAY", "DisplayManager: " + found.joinToString { "id=" + it.displayId + ", name=" + it.name })
                 displayId = found.firstOrNull()?.displayId ?: -1
@@ -170,7 +171,11 @@ class MainActivity : Activity() {
         addLog("DISPLAY", "Stop diminta; izin=" + ShizukuShell.granted())
         if (!ShizukuShell.granted()) { showSettings(); return }
         Thread {
-            val result = runCatching { ShizukuShell.run("settings put global overlay_display_devices null"); displayId = -1 }
+            val result = runCatching {
+                val output = ShizukuShell.run("settings put global overlay_display_devices null")
+                addLog("SHELL", "Reset overlay_display_devices selesai; output=" + output.ifBlank { "(kosong)" })
+                displayId = -1
+            }
             runOnUiThread {
                 result.onSuccess {
                 mirrorController.release()
@@ -212,7 +217,9 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(220, 230, 240))
             setPadding(18, 12, 18, 12)
             setTextIsSelectable(true)
-            text = synchronized(diagnosticLog) { diagnosticLog.toString().ifBlank { "Belum ada log diagnosis." } }
+            val appLog = synchronized(diagnosticLog) { diagnosticLog.toString() }
+            val serviceLog = getSharedPreferences("diagnostics", MODE_PRIVATE).getString("service_log", "").orEmpty()
+            text = (appLog + serviceLog).ifBlank { "Belum ada log diagnosis." }
         }
         val scroll = ScrollView(this).apply { addView(logView); setBackgroundColor(Color.rgb(8, 12, 19)) }
         val dialog = android.app.AlertDialog.Builder(this).setTitle("Log Diagnosis").setView(scroll)
@@ -225,6 +232,7 @@ class MainActivity : Activity() {
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 synchronized(diagnosticLog) { diagnosticLog.setLength(0) }
+                getSharedPreferences("diagnostics", MODE_PRIVATE).edit().remove("service_log").apply()
                 addLog("LOG", "Log dibersihkan oleh pengguna")
                 logView.text = synchronized(diagnosticLog) { diagnosticLog.toString() }
                 toast("Log dihapus")
@@ -243,6 +251,7 @@ class MainActivity : Activity() {
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
         val accessibility = enabled.contains("$packageName/.DisplayAccessibilityService", true)
         status.text = sh + "   •   " + overlay + "   •   Accessibility: " + (if (accessibility) "OK" else "perlu aktif")
+        addLog("STATUS", sh + "; " + overlay + "; Accessibility=" + accessibility + "; displayId=" + displayId)
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 }
