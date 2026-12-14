@@ -22,6 +22,7 @@ import rikka.shizuku.Shizuku
 class MainActivity : Activity() {
     private val requestCode = 710
     private var displayId = -1
+    private var pendingMirrorDisplayId = -1
     private var downX = 0f
     private var downY = 0f
     private val diagnosticLog = StringBuilder()
@@ -40,6 +41,17 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(15, 20, 30)
         buildUi()
         mirrorController = DisplayMirrorController(::addLog)
+        mirrorView.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                val id = pendingMirrorDisplayId
+                if (id >= 0) attachPendingMirror(id)
+            }
+            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {
+                val id = pendingMirrorDisplayId
+                if (id >= 0 && !mirrorController.isAttached()) attachPendingMirror(id)
+            }
+            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { mirrorController.release() }
+        })
         addLog("APP", "Aplikasi dimulai; SDK=" + android.os.Build.VERSION.SDK_INT)
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -157,9 +169,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 result.onSuccess { id ->
                     preview.text = if (id >= 0) "Mencoba mirror Display ID: $id…" else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
-                    if (id >= 0) mirrorView.post {
-                        val attached = mirrorController.attach(id, mirrorView)
-                        if (attached) preview.text = "" else preview.text = "Display aktif (ID $id)\\nMirror ditolak ROM. Buka Log Diagnosis."
+                    if (id >= 0) {
+                        pendingMirrorDisplayId = id
+                        mirrorView.post { if (mirrorView.holder.surface.isValid) attachPendingMirror(id) }
                     }
                     refreshStatus()
                 }.onFailure { preview.text = it.message ?: "Gagal membuat display"; refreshStatus() }
@@ -201,6 +213,12 @@ class MainActivity : Activity() {
         }.setNegativeButton("Tutup", null).show()
     }
 
+
+    private fun attachPendingMirror(id: Int) {
+        if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid) return
+        val attached = mirrorController.attach(id, mirrorView)
+        preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror ditolak ROM. Buka Log Diagnosis."
+    }
 
     private fun addLog(tag: String, message: String) {
         val stamp = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
