@@ -108,52 +108,109 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) }
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(18, 14, 18, 18) }
-        column.addView(TextView(this).apply { text = "DISPLAY VIRTUAL"; textSize = 21f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD })
-        status = TextView(this).apply { textSize = 12f; setTextColor(Color.rgb(160, 180, 205)); setPadding(0, 6, 0, 12) }
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        column.addView(TextView(this).apply {
+            text = "DISPLAY VIRTUAL"; textSize = 21f
+            setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        })
+        status = TextView(this).apply {
+            textSize = 11f; setTextColor(Color.rgb(160, 180, 205))
+            setPadding(0, dp(4), 0, dp(8))
+        }
         column.addView(status)
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val screenCard = panel()
-        screenCard.addView(TextView(this).apply { text = "VIRTUAL DISPLAY  •  PREVIEW"; setTextColor(Color.rgb(160, 195, 255)); textSize = 11f; typeface = Typeface.DEFAULT_BOLD })
+        screenCard.addView(TextView(this).apply {
+            text = "VIRTUAL DISPLAY  •  PREVIEW  •  1080 × 1080"
+            setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+        })
         val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 8, 14)) }
         mirrorView = SurfaceView(this)
         preview = TextView(this).apply {
             text = "Belum ada Virtual Display\\nTekan MULAI DISPLAY"
-            gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            textSize = 17f
-            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textSize = 15f; setTextColor(Color.LTGRAY)
             setBackgroundColor(Color.TRANSPARENT)
         }
         previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
-        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
-        column.addView(screenCard, LinearLayout.LayoutParams(-1, 0, 5f).apply { bottomMargin = 12 })
+        val squareSize = (resources.displayMetrics.widthPixels - dp(52)).coerceAtLeast(dp(220))
+        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, squareSize).apply { topMargin = dp(9) })
+        content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
 
-        val trackCard = panel()
-        trackCard.addView(TextView(this).apply { text = "LAPTOP TRACKPAD"; setTextColor(Color.rgb(160,195,255)); textSize = 11f; typeface = Typeface.DEFAULT_BOLD })
-        val pad = TextView(this).apply {
-            text = "AREA TRACKPAD\nGeser untuk menggerakkan pointer • Ketuk untuk klik"
+        val inputCard = panel()
+        inputCard.addView(TextView(this).apply {
+            text = "LAPTOP INPUT  •  TOUCHPAD + KEYBOARD"
+            setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+
+        val dock = TextView(this).apply {
+            text = "AREA DOCK OVERLAY MINI  •  seret jendela kecil ke sini"
             gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            textSize = 13f
-            setTextColor(Color.rgb(205,215,230))
-            setBackgroundColor(Color.rgb(28,36,50))
+            textSize = 10f
+            setTextColor(Color.rgb(185, 200, 220))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(13, 20, 31))
+                setStroke(dp(1), Color.rgb(72, 94, 125))
+                cornerRadius = dp(7).toFloat()
+            }
+            setPadding(dp(5), 0, dp(5), 0)
+        }
+        inputCard.addView(dock, LinearLayout.LayoutParams(-1, dp(34)).apply { topMargin = dp(8) })
+
+        val inputTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val pad = TextView(this).apply {
+            text = "TOUCHPAD\\n\\nGeser = pointer   •   Ketuk = klik"
+            gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+            textSize = 11f; setTextColor(Color.rgb(205, 215, 230))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(28, 36, 50))
+                setStroke(dp(1), Color.rgb(65, 82, 108))
+                cornerRadius = dp(9).toFloat()
+            }
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
                     MotionEvent.ACTION_UP -> {
-                        val dx = event.x - downX; val dy = event.y - downY
+                        val dx = event.x - downX
+                        val dy = event.y - downY
                         val id = displayId
                         if (id >= 0 && ShizukuShell.granted()) {
-                            val w = 720; val h = 1280
-                            val padWidth = (view.width.takeIf { it > 0 } ?: w).toFloat()
-                            val padHeight = (view.height.takeIf { it > 0 } ?: h).toFloat()
-                            val x1 = (downX / padWidth * w).toInt().coerceIn(0, w - 1)
-                            val y1 = (downY / padHeight * h).toInt().coerceIn(0, h - 1)
-                            val x2 = (x1 + dx / padWidth * w).toInt().coerceIn(0, w - 1)
-                            val y2 = (y1 + dy / padHeight * h).toInt().coerceIn(0, h - 1)
-                            addLog("TRACKPAD", "Input display=$id; from=$x1,$y1 to=$x2,$y2")
-                            Thread { runCatching { if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < 12) ShizukuShell.run("input -d $id tap $x1 $y1") else ShizukuShell.run("input -d $id swipe $x1 $y1 $x2 $y2 180") } }.start()
+                            val w = 1080
+                            val h = 1080
+                            val pw = (view.width.takeIf { it > 0 } ?: w).toFloat()
+                            val ph = (view.height.takeIf { it > 0 } ?: h).toFloat()
+                            val x1 = (downX / pw * w).toInt().coerceIn(0, w - 1)
+                            val y1 = (downY / ph * h).toInt().coerceIn(0, h - 1)
+                            val x2 = (x1 + dx / pw * w).toInt().coerceIn(0, w - 1)
+                            val y2 = (y1 + dy / ph * h).toInt().coerceIn(0, h - 1)
+                            addLog("TOUCHPAD", "Input display=$id; from=$x1,$y1 to=$x2,$y2")
+                            Thread {
+                                runCatching {
+                                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < dp(8)) {
+                                        ShizukuShell.run("input -d $id tap $x1 $y1")
+                                    } else {
+                                        ShizukuShell.run("input -d $id swipe $x1 $y1 $x2 $y2 180")
+                                    }
+                                }.onFailure { addLog("TOUCHPAD_ERROR", it.toString()) }
+                            }.start()
                         }
                         true
                     }
@@ -161,28 +218,109 @@ class MainActivity : Activity() {
                 }
             }
         }
-        trackCard.addView(pad, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = 10 })
-        column.addView(trackCard, LinearLayout.LayoutParams(-1, 0, 3f).apply { bottomMargin = 12 })
+        inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f))
+        inputCard.addView(inputTop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+
+        val keyboard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(7), 0, 0)
+        }
+        keyboard.addView(keyRow("1234567890", 0))
+        keyboard.addView(keyRow("QWERTYUIOP", 0))
+        keyboard.addView(keyRow("ASDFGHJKL", 0))
+        val bottomLetters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bottomLetters.addView(keyButton("⇧", 59), LinearLayout.LayoutParams(0, dp(38), 1.25f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        "ZXCVBNM".forEach { ch ->
+            bottomLetters.addView(keyButton(ch.toString(), letterKeyCode(ch)), LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        }
+        bottomLetters.addView(keyButton("⌫", 67), LinearLayout.LayoutParams(0, dp(38), 1.25f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        keyboard.addView(bottomLetters)
+        val special = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        special.addView(keyButton("?123", 77), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        special.addView(keyButton(",", 55), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        special.addView(keyButton("SPACE", 62), LinearLayout.LayoutParams(0, dp(40), 4f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        special.addView(keyButton(".", 56), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        special.addView(keyButton("↵", 66), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        keyboard.addView(special)
+        inputCard.addView(keyboard)
+        content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        scroll.addView(content)
+        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, 52, 1f).apply { marginEnd = 6 })
-        actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, 52, 1f).apply { marginStart = 6 })
+        actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
+        actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
         column.addView(actions)
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
+
         val fab = TextView(this).apply {
-            text = "⚙"; textSize = 24f; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(48, 92, 160)); elevation = 12f
+            text = "⚙"; textSize = 23f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(48, 92, 160)); elevation = dp(12).toFloat()
             setOnClickListener { showSettings() }
         }
-        val fabSize = (56 * resources.displayMetrics.density).toInt()
-        root.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply { setMargins(0,0,26,94) })
+        val fabSize = dp(48)
+        root.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(22), dp(66))
+        })
         setContentView(root)
     }
 
-    private fun panel() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(14, 12, 14, 12); setBackgroundColor(Color.rgb(22, 29, 42))
+    private fun keyRow(keys: String, unused: Int): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        keys.forEach { ch ->
+            val code = if (ch in '0'..'9') 7 + (ch - '0') else letterKeyCode(ch)
+            row.addView(keyButton(ch.toString(), code), LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            })
+        }
+        return row
     }
-    private fun action(label: String, run: () -> Unit) = Button(this).apply { text = label; textSize = 12f; setOnClickListener { run() } }
+
+    private fun letterKeyCode(ch: Char): Int = when (ch.uppercaseChar()) {
+        'A' -> 29; 'B' -> 30; 'C' -> 31; 'D' -> 32; 'E' -> 33; 'F' -> 34
+        'G' -> 35; 'H' -> 36; 'I' -> 37; 'J' -> 38; 'K' -> 39; 'L' -> 40
+        'M' -> 41; 'N' -> 42; 'O' -> 43; 'P' -> 44; 'Q' -> 45; 'R' -> 46
+        'S' -> 47; 'T' -> 48; 'U' -> 49; 'V' -> 50; 'W' -> 51; 'X' -> 52
+        'Y' -> 53; 'Z' -> 54; else -> 0
+    }
+
+    private fun keyButton(label: String, keyCode: Int): TextView {
+        val density = resources.displayMetrics.density
+        val view = TextView(this).apply {
+            text = label; gravity = Gravity.CENTER; textSize = if (label.length > 1) 10f else 13f
+            setTextColor(Color.rgb(235, 240, 248))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(39, 50, 68))
+                setStroke((density).toInt().coerceAtLeast(1), Color.rgb(68, 84, 108))
+                cornerRadius = 6 * density
+            }
+            elevation = density
+            setOnClickListener {
+                val id = displayId
+                if (id < 0 || !ShizukuShell.granted()) {
+                    toast("Mulai Virtual Display terlebih dahulu")
+                    return@setOnClickListener
+                }
+                Thread {
+                    runCatching { ShizukuShell.run("input -d $id keyevent $keyCode") }
+                        .onSuccess { addLog("KEYBOARD", "$label -> keyCode=$keyCode display=$id") }
+                        .onFailure { addLog("KEYBOARD_ERROR", it.toString()) }
+                }.start()
+            }
+        }
+        return view
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun panel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(10), dp(9), dp(10), dp(9))
+        setBackgroundColor(Color.rgb(22, 29, 42))
+    }
+    private fun action(label: String, run: () -> Unit) = Button(this).apply {
+        text = label; textSize = 11f; setOnClickListener { run() }
+    }
 
     private fun startDisplay() {
         addLog("DISPLAY", "Start diminta; binder=" + ShizukuShell.available() + ", izin=" + ShizukuShell.granted())
@@ -197,8 +335,8 @@ class MainActivity : Activity() {
         bindMirrorUserService()
         Thread {
             val result = runCatching {
-                addLog("DISPLAY", "Mengirim perintah membuat overlay 720x1280/240")
-                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x1280/240'")
+                addLog("DISPLAY", "Mengirim perintah membuat overlay 1080x1080/240")
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '1080x1080/240'")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
                 val allExternal = dm.displays.filter { it.displayId != 0 }
