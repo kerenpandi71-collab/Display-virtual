@@ -93,7 +93,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(Color.rgb(205,215,230))
             setBackgroundColor(Color.rgb(28,36,50))
-            setOnTouchListener { _, event ->
+            setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
                     MotionEvent.ACTION_UP -> {
@@ -101,8 +101,8 @@ class MainActivity : Activity() {
                         val id = displayId
                         if (id >= 0 && ShizukuShell.granted()) {
                             val w = 720; val h = 1280
-                            val padWidth = (pad.width.takeIf { it > 0 } ?: w).toFloat()
-                            val padHeight = (pad.height.takeIf { it > 0 } ?: h).toFloat()
+                            val padWidth = (view.width.takeIf { it > 0 } ?: w).toFloat()
+                            val padHeight = (view.height.takeIf { it > 0 } ?: h).toFloat()
                             val x1 = (downX / padWidth * w).toInt().coerceIn(0, w - 1)
                             val y1 = (downY / padHeight * h).toInt().coerceIn(0, h - 1)
                             val x2 = (x1 + dx / padWidth * w).toInt().coerceIn(0, w - 1)
