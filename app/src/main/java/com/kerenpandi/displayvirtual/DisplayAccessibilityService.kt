@@ -111,10 +111,9 @@ class DisplayAccessibilityService : AccessibilityService() {
     private fun log(tag: String, message: String) {
         val line = "[${System.currentTimeMillis()}] $tag: $message"
         android.util.Log.i("DisplayVirtual", line)
-        getSharedPreferences("diagnostics", MODE_PRIVATE).edit().apply {
-            val old = getString("service_log", "").orEmpty()
-            putString("service_log", (old + line + "\\n").takeLast(18000))
-        }.apply()
+        val prefs = getSharedPreferences("diagnostics", MODE_PRIVATE)
+        val old = prefs.getString("service_log", "").orEmpty()
+        prefs.edit().putString("service_log", (old + line + "\n").takeLast(18000)).apply()
     }
 
     override fun onInterrupt() {
