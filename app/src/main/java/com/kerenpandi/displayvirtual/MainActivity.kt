@@ -26,7 +26,10 @@ import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private val requestCode = 710
+    private val inputBridge = InputBridge({ mirrorUserService?.takeIf { it.isBinderAlive } }, ::addLog)
+    private val virtualMouse = VirtualMouse(inputBridge)
     private var displayId = -1
+        set(value) { field = value; inputBridge.displayId = value }
     private var pendingMirrorDisplayId = -1
     private var downX = 0f
     private var downY = 0f
@@ -57,7 +60,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(this, DisplayMirrorUserService::class.java))
             .processNameSuffix("display-mirror")
             .tag("display-virtual-wms-mirror")
-            .version(2)
+            .version(3)
             .daemon(false)
     }
     private val mirrorServiceConnection = object : ServiceConnection {
@@ -83,6 +86,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(15, 20, 30)
         window.navigationBarColor = Color.rgb(15, 20, 30)
+        // Dock lama sudah dihapus; kosongkan agar mask tidak salah membaca area dock.
+        getSharedPreferences("display_ui", MODE_PRIVATE).edit().clear().apply()
         buildUi()
         mirrorController = DisplayMirrorController(::addLog)
         mirrorView.holder.addCallback(object : android.view.SurfaceHolder.Callback {
@@ -228,6 +233,7 @@ class MainActivity : Activity() {
                 if (!pointerVisible) return
                 canvas.save()
                 canvas.translate(pointerX, pointerY)
+                canvas.scale(0.85f, 0.85f)
                 canvas.drawPath(arrow, outline)
                 canvas.drawPath(arrow, fill)
                 canvas.restore()
@@ -239,8 +245,11 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         previewFrame.addView(pointerOverlay, FrameLayout.LayoutParams(-1, -1))
-        mirrorView.setOnTouchListener { _, event -> handlePreviewTouch(event) }
-        val squareSize = (resources.displayMetrics.widthPixels - dp(52)).coerceAtLeast(dp(220))
+        mirrorView.setOnTouchListener { view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); handlePreviewTouch(event) }
+        val squareSize = minOf(
+            resources.displayMetrics.widthPixels - dp(52),
+            (resources.displayMetrics.heightPixels - dp(610)).coerceAtLeast(dp(210))
+        ).coerceAtLeast(dp(200))
         screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, squareSize).apply { topMargin = dp(9) })
         content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
 
@@ -251,113 +260,14 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
         })
 
-        val inputTop = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val dock = TextView(this).apply {
-            text = "MINI\nOVERLAY\nDROP HERE"
-            gravity = Gravity.CENTER
-            textSize = 8f
-            setTextColor(Color.rgb(185, 200, 220))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.rgb(13, 20, 31))
-                setStroke(dp(1), Color.rgb(72, 94, 125))
-                cornerRadius = dp(7).toFloat()
-            }
-            addOnLayoutChangeListener(View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                val location = IntArray(2)
-                view.getLocationOnScreen(location)
-                getSharedPreferences("display_ui", MODE_PRIVATE).edit()
-                    .putInt("dock_left", location[0]).putInt("dock_top", location[1])
-                    .putInt("dock_right", location[0] + view.width).putInt("dock_bottom", location[1] + view.height)
-                    .apply()
-            })
-        }
-        val pad = TextView(this).apply {
-            text = "TOUCHPAD\n\nGeser = pointer   •   Ketuk = klik"
-            gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
-            textSize = 11f; setTextColor(Color.rgb(205, 215, 230))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.rgb(28, 36, 50))
-                setStroke(dp(1), Color.rgb(65, 82, 108))
-                cornerRadius = dp(9).toFloat()
-            }
-            setOnTouchListener { view, event ->
-                val id = displayId
-                val usable = id >= 0 && ShizukuShell.granted() && mirrorView.width > 0 && mirrorView.height > 0
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.x; downY = event.y
-                        padStartX = event.x; padStartY = event.y
-                        if (!pointerVisible) {
-                            pointerX = mirrorView.width / 2f
-                            pointerY = mirrorView.height / 2f
-                        }
-                        pointerVisible = true
-                        pointerOverlay.visibility = View.VISIBLE
-                        pointerOverlay.invalidate()
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (usable) {
-                            val scale = 1.65f
-                            pointerX = (pointerX + (event.x - downX) * scale)
-                                .coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
-                            pointerY = (pointerY + (event.y - downY) * scale)
-                                .coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
-                            pointerOverlay.invalidate()
-                        }
-                        downX = event.x; downY = event.y
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val moved = kotlin.math.hypot(
-                            (event.x - padStartX).toDouble(),
-                            (event.y - padStartY).toDouble()
-                        ) > dp(8)
-                        if (usable && !moved) {
-                            val point = previewToDisplay(pointerX, pointerY)
-                            Thread {
-                                runCatching {
-                                    ShizukuShell.run("input -d $id tap " + point.first + " " + point.second)
-                                    addLog("TOUCHPAD", "Tap klik display=" + id + " at=" + point.first + "," + point.second)
-                                }.onFailure { addLog("TOUCHPAD_ERROR", it.toString()) }
-                            }.start()
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> true
-                    else -> true
-                }
-            }
-        }
-        inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(7) })
-        inputTop.addView(dock, LinearLayout.LayoutParams(dp(92), dp(92)))
-        inputCard.addView(inputTop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
-
-        val keyboard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(7), 0, 0)
-        }
-        keyboard.addView(keyRow("1234567890", 0))
-        keyboard.addView(keyRow("QWERTYUIOP", 0))
-        keyboard.addView(keyRow("ASDFGHJKL", 0))
-        val bottomLetters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bottomLetters.addView(keyButton("⇧", 59), LinearLayout.LayoutParams(0, dp(38), 1.25f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        "ZXCVBNM".forEach { ch ->
-            bottomLetters.addView(keyButton(ch.toString(), letterKeyCode(ch)), LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        }
-        bottomLetters.addView(keyButton("⌫", 67), LinearLayout.LayoutParams(0, dp(38), 1.25f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        keyboard.addView(bottomLetters)
-        val special = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        special.addView(keyButton("?123", 63), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        special.addView(keyButton(",", 55), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        special.addView(keyButton("SPACE", 62), LinearLayout.LayoutParams(0, dp(40), 4f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        special.addView(keyButton(".", 56), LinearLayout.LayoutParams(0, dp(40), .8f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        special.addView(keyButton("↵", 66), LinearLayout.LayoutParams(0, dp(40), 1.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        keyboard.addView(special)
-        inputCard.addView(keyboard)
+        val deck = LaptopDeck(
+            this, inputBridge, virtualMouse,
+            displayScale = { if (mirrorView.width > 0) mirrorSourceWidth.toFloat() / previewFitScaleWidth() else 1f },
+            onCursorChanged = { showMouseCursor() },
+            onNotReady = { toast("Mulai Virtual Display terlebih dahulu") }
+        )
+        inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         scroll.addView(content)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -378,52 +288,6 @@ class MainActivity : Activity() {
             setMargins(0, 0, dp(22), dp(66))
         })
         setContentView(root)
-    }
-
-    private fun keyRow(keys: String, unused: Int): LinearLayout {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        keys.forEach { ch ->
-            val code = if (ch in '0'..'9') 7 + (ch - '0') else letterKeyCode(ch)
-            row.addView(keyButton(ch.toString(), code), LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                setMargins(dp(2), dp(2), dp(2), dp(2))
-            })
-        }
-        return row
-    }
-
-    private fun letterKeyCode(ch: Char): Int = when (ch.uppercaseChar()) {
-        'A' -> 29; 'B' -> 30; 'C' -> 31; 'D' -> 32; 'E' -> 33; 'F' -> 34
-        'G' -> 35; 'H' -> 36; 'I' -> 37; 'J' -> 38; 'K' -> 39; 'L' -> 40
-        'M' -> 41; 'N' -> 42; 'O' -> 43; 'P' -> 44; 'Q' -> 45; 'R' -> 46
-        'S' -> 47; 'T' -> 48; 'U' -> 49; 'V' -> 50; 'W' -> 51; 'X' -> 52
-        'Y' -> 53; 'Z' -> 54; else -> 0
-    }
-
-    private fun keyButton(label: String, keyCode: Int): TextView {
-        val density = resources.displayMetrics.density
-        val view = TextView(this).apply {
-            text = label; gravity = Gravity.CENTER; textSize = if (label.length > 1) 10f else 13f
-            setTextColor(Color.rgb(235, 240, 248))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.rgb(39, 50, 68))
-                setStroke((density).toInt().coerceAtLeast(1), Color.rgb(68, 84, 108))
-                cornerRadius = 6 * density
-            }
-            elevation = density
-            setOnClickListener {
-                val id = displayId
-                if (id < 0 || !ShizukuShell.granted()) {
-                    toast("Mulai Virtual Display terlebih dahulu")
-                    return@setOnClickListener
-                }
-                Thread {
-                    runCatching { ShizukuShell.run("input -d $id keyevent $keyCode") }
-                        .onSuccess { addLog("KEYBOARD", "$label -> keyCode=$keyCode display=$id") }
-                        .onFailure { addLog("KEYBOARD_ERROR", it.toString()) }
-                }.start()
-            }
-        }
-        return view
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -487,6 +351,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 result.onSuccess {
                 pendingMirrorDisplayId = -1
+                virtualMouse.releaseAll()
+                pointerVisible = false
+                pointerOverlay.visibility = View.GONE
                 mirrorController.release()
                 returnUiToActivity()
                 preview.text = "Virtual Display dihentikan"
@@ -549,76 +416,62 @@ class MainActivity : Activity() {
         addLog("MIRROR_GEOMETRY", "Source=${metrics.widthPixels}x${metrics.heightPixels}; target=${mirrorView.width}x${mirrorView.height}")
         mirrorSourceWidth = metrics.widthPixels
         mirrorSourceHeight = metrics.heightPixels
+        virtualMouse.width = metrics.widthPixels
+        virtualMouse.height = metrics.heightPixels
+        virtualMouse.x = metrics.widthPixels / 2f
+        virtualMouse.y = metrics.heightPixels / 2f
         val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
         if (attached) { preview.visibility = View.GONE; addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif") } else preview.visibility = View.VISIBLE
         preview.text = if (attached) "" else "Display aktif (ID $id)\nMirror gagal. Buka Log Diagnosis."
     }
 
+    /** Direct touchscreen on the preview: full multi-touch, sent in real time. */
     private fun handlePreviewTouch(event: MotionEvent): Boolean {
-        val id = displayId
-        if (id < 0 || !ShizukuShell.granted()) return true
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                previewDownX = event.x
-                previewDownY = event.y
-                touchDownTime = event.downTime
-                pointerX = event.x.coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
-                pointerY = event.y.coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
-                pointerVisible = true
-                pointerOverlay.visibility = View.VISIBLE
-                pointerOverlay.invalidate()
-                injectDirectTouch(MotionEvent.ACTION_DOWN, event.x, event.y, event.downTime, event.eventTime)
-                return true
+        if (!inputBridge.ready || mirrorView.width <= 0) return true
+        if (virtualMouse.pressed) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && pointerVisible) {
+            pointerVisible = false
+            pointerOverlay.visibility = View.GONE
+        }
+        val scale = previewScale()
+        val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
+        val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
+        val copy = MotionEvent.obtain(event)
+        try {
+            val matrix = android.graphics.Matrix().apply {
+                postTranslate(-left, -top)
+                postScale(1f / scale, 1f / scale)
             }
-            MotionEvent.ACTION_MOVE -> {
-                pointerX = event.x.coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
-                pointerY = event.y.coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
-                pointerOverlay.invalidate()
-                injectDirectTouch(MotionEvent.ACTION_MOVE, event.x, event.y, event.downTime, event.eventTime)
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                pointerX = event.x
-                pointerY = event.y
-                pointerOverlay.invalidate()
-                injectDirectTouch(MotionEvent.ACTION_UP, event.x, event.y, event.downTime, event.eventTime)
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                injectDirectTouch(MotionEvent.ACTION_CANCEL, event.x, event.y, event.downTime, event.eventTime)
-                return true
-            }
+            copy.transform(matrix)
+            copy.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            inputBridge.motion(copy)
+        } finally {
+            copy.recycle()
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val end = previewToDisplay(event.x, event.y)
+            virtualMouse.x = end.first.toFloat(); virtualMouse.y = end.second.toFloat()
         }
         return true
     }
 
-    private fun injectDirectTouch(action: Int, x: Float, y: Float, downTime: Long, eventTime: Long) {
-        val id = displayId
-        if (id < 0) return
-        val point = previewToDisplay(x, y)
-        touchInputExecutor.execute {
-            runCatching {
-                val data = Parcel.obtain()
-                val reply = Parcel.obtain()
-                try {
-                    data.writeInterfaceToken("com.kerenpandi.displayvirtual.IDisplayMirrorUserService")
-                    data.writeInt(id)
-                    data.writeLong(downTime)
-                    data.writeLong(eventTime)
-                    data.writeInt(action)
-                    data.writeFloat(point.first.toFloat())
-                    data.writeFloat(point.second.toFloat())
-                    if (!mirrorUserService!!.transact(2, data, reply, 0)) {
-                        error("UserService menolak event sentuhan")
-                    }
-                    reply.readException()
-                    if (reply.readInt() != 1) error(reply.readString() ?: "InputManager gagal menerima sentuhan")
-                } finally {
-                    data.recycle()
-                    reply.recycle()
-                }
-            }.onFailure { addLog("DIRECT_TOUCH_ERROR", android.util.Log.getStackTraceString(it)) }
+    private fun previewScale(): Float =
+        minOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
+
+    private fun previewFitScaleWidth(): Float = (mirrorSourceWidth * previewScale()).coerceAtLeast(1f)
+
+    private fun showMouseCursor() {
+        if (mirrorView.width <= 0) return
+        val scale = previewScale()
+        val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
+        val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
+        pointerX = left + virtualMouse.x * scale
+        pointerY = top + virtualMouse.y * scale
+        if (!pointerVisible) {
+            pointerVisible = true
+            pointerOverlay.visibility = View.VISIBLE
         }
+        pointerOverlay.postInvalidateOnAnimation()
     }
 
     private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {

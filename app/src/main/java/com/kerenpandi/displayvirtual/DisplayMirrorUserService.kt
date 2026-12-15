@@ -14,6 +14,7 @@ class DisplayMirrorUserService : Binder() {
         private const val DESCRIPTOR = "com.kerenpandi.displayvirtual.IDisplayMirrorUserService"
         private const val TRANSACTION_MIRROR_DISPLAY = 1
         private const val TRANSACTION_INJECT_TOUCH = 2
+        private const val TRANSACTION_INJECT_EVENT = 3
         private const val TRANSACTION_DESTROY = 16777115
     }
 
@@ -26,6 +27,19 @@ class DisplayMirrorUserService : Binder() {
             Thread {
                 try { System.exit(0) } catch (_: Throwable) {}
             }.start()
+            return true
+        }
+        if (code == TRANSACTION_INJECT_EVENT) {
+            data.enforceInterface(DESCRIPTOR)
+            runCatching {
+                val displayId = data.readInt()
+                val event: android.view.InputEvent = if (data.readInt() == 0) {
+                    android.view.MotionEvent.CREATOR.createFromParcel(data)
+                } else {
+                    android.view.KeyEvent.CREATOR.createFromParcel(data)
+                }
+                injectEvent(event, displayId)
+            }.onFailure { android.util.Log.w("DisplayVirtual", "inject failed", it) }
             return true
         }
         if (code != TRANSACTION_MIRROR_DISPLAY && code != TRANSACTION_INJECT_TOUCH) {
@@ -84,6 +98,44 @@ class DisplayMirrorUserService : Binder() {
             if (!accepted) error("InputManager menolak MotionEvent untuk displayId=$displayId")
         } finally {
             event.recycle()
+        }
+    }
+
+    private val injector: Pair<Any, java.lang.reflect.Method> by lazy {
+        val candidates = listOf("android.hardware.input.InputManagerGlobal", "android.hardware.input.InputManager")
+        var lastError: Throwable? = null
+        for (name in candidates) {
+            try {
+                val cls = Class.forName(name)
+                val instance = cls.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+                    ?: continue
+                val method = cls.getDeclaredMethod(
+                    "injectInputEvent",
+                    android.view.InputEvent::class.java,
+                    Int::class.javaPrimitiveType
+                ).apply { isAccessible = true }
+                return@lazy instance to method
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        throw IllegalStateException("injectInputEvent tidak tersedia", lastError)
+    }
+    private val displayIdSetters = HashMap<Class<*>, java.lang.reflect.Method?>()
+
+    private fun injectEvent(event: android.view.InputEvent, displayId: Int) {
+        try {
+            val setter = displayIdSetters.getOrPut(event.javaClass) {
+                runCatching {
+                    event.javaClass.getMethod("setDisplayId", Int::class.javaPrimitiveType).apply { isAccessible = true }
+                }.getOrNull()
+            }
+            setter?.invoke(event, displayId)
+            val (manager, inject) = injector
+            // mode 0 = INJECT_INPUT_EVENT_MODE_ASYNC: no waiting, lowest latency
+            inject.invoke(manager, event, 0)
+        } finally {
+            if (event is android.view.MotionEvent) event.recycle()
         }
     }
 
