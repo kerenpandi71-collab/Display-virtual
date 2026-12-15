@@ -78,6 +78,12 @@ class InputBridge(
 
 /** Virtual laptop mouse: cursor position, buttons, hover, drag and wheel scroll. */
 class VirtualMouse(private val bridge: InputBridge) {
+    private val moveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var movePending = false
+    private val flushMove = Runnable {
+        movePending = false
+        emit(if (buttons != 0) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE)
+    }
     var x = 540f
     var y = 540f
     var width = 1080
@@ -95,10 +101,24 @@ class VirtualMouse(private val bridge: InputBridge) {
     fun moveBy(dx: Float, dy: Float) {
         x = (x + dx).coerceIn(0f, (width - 1).toFloat())
         y = (y + dy).coerceIn(0f, (height - 1).toFloat())
-        emit(if (buttons != 0) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE)
+        // Coalesce bursts of touchpad motion to one latest-position event per frame.
+        // Button transitions always flush first, preserving DOWN/MOVE/UP ordering.
+        if (!movePending) {
+            movePending = true
+            moveHandler.postDelayed(flushMove, 8L)
+        }
+    }
+
+    private fun flushPendingMove() {
+        if (movePending) {
+            moveHandler.removeCallbacks(flushMove)
+            movePending = false
+            emit(if (buttons != 0) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE)
+        }
     }
 
     fun press(button: Int) {
+        flushPendingMove()
         if (buttons and button != 0) return
         val first = buttons == 0
         if (first) downTime = SystemClock.uptimeMillis()
@@ -108,6 +128,7 @@ class VirtualMouse(private val bridge: InputBridge) {
     }
 
     fun release(button: Int) {
+        flushPendingMove()
         if (buttons and button == 0) return
         buttons = buttons and button.inv()
         emit(MotionEvent.ACTION_BUTTON_RELEASE, actionButton = button)
@@ -125,6 +146,7 @@ class VirtualMouse(private val bridge: InputBridge) {
     }
 
     fun scroll(vertical: Float, horizontal: Float) {
+        flushPendingMove()
         if (vertical == 0f && horizontal == 0f) return
         emit(MotionEvent.ACTION_SCROLL, vScroll = vertical, hScroll = horizontal)
     }
