@@ -1,10 +1,14 @@
 package com.kerenpandi.displayvirtual
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -12,21 +16,25 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * Covers only the small Android Overlay Display preview window.
- * The cover is NOT_TOUCHABLE so it does not intercept app or trackpad input.
+ * A full-screen, non-touchable accessibility overlay.
+ *
+ * The overlay surface spans the complete phone display, while its canvas paints
+ * only the floating Overlay Display window. This keeps the mini window hidden
+ * without covering the launcher, keyboard, status bar, or other app windows.
+ * FLAG_NOT_TOUCHABLE guarantees that gestures continue to reach the underlying UI.
  */
 class DisplayAccessibilityService : AccessibilityService() {
     private var windowManager: WindowManager? = null
-    private var mask: View? = null
+    private var mask: FullScreenMaskView? = null
     private var lastBounds: Rect? = null
     private var lastReport = ""
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val handler = Handler(Looper.getMainLooper())
     private var pendingMaskRemoval: Runnable? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        log("ACCESSIBILITY", "Service terhubung; mulai mencari jendela Overlay Display.")
+        log("ACCESSIBILITY", "Service terhubung; full-screen non-touchable overlay siap.")
         scanOverlayWindow()
     }
 
@@ -47,14 +55,15 @@ class DisplayAccessibilityService : AccessibilityService() {
             val bounds = Rect().also { window.getBoundsInScreen(it) }
             summaries += "title='$title' type=${window.type} display=${if (Build.VERSION.SDK_INT >= 30) window.displayId else 0} bounds=$bounds"
             val rootNode = runCatching { window.root }.getOrNull()
-            val nodeMatches = runCatching { rootNode?.findAccessibilityNodeInfosByText("Overlay")?.isNotEmpty() == true }.getOrDefault(false)
+            val nodeMatches = runCatching {
+                rootNode?.findAccessibilityNodeInfosByText("Overlay")?.isNotEmpty() == true
+            }.getOrDefault(false)
             rootNode?.recycle()
-            val titleMatches = title.contains("Overlay", ignoreCase = true) ||
-                title.contains("Overlay Display", ignoreCase = true) || nodeMatches
+
+            val titleMatches = title.contains("Overlay", true) ||
+                title.contains("Overlay Display", true) || nodeMatches
             val screen = resources.displayMetrics
             val onPrimaryDisplay = Build.VERSION.SDK_INT < 30 || window.displayId == 0
-            // Android 15 / vendor ROMs often expose the floating Overlay Display window
-            // as an untitled TYPE_SYSTEM window, so title matching alone misses it.
             val aspect = if (bounds.height() > 0) bounds.width().toFloat() / bounds.height() else 0f
             val isUntitledMiniSystemWindow = title.isBlank() &&
                 window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
@@ -66,7 +75,8 @@ class DisplayAccessibilityService : AccessibilityService() {
             val looksLikeMiniWindow = bounds.width() > 0 && bounds.height() > 0 &&
                 bounds.width() < screen.widthPixels * 0.95f &&
                 bounds.height() < screen.heightPixels * 0.95f
-            val overlayCandidate = titleMatches && looksLikeMiniWindow || isUntitledMiniSystemWindow
+            val overlayCandidate = (titleMatches && looksLikeMiniWindow) || isUntitledMiniSystemWindow
+
             if (overlayCandidate && onPrimaryDisplay) {
                 val dockPrefs = getSharedPreferences("display_ui", MODE_PRIVATE)
                 val dock = Rect(
@@ -77,84 +87,104 @@ class DisplayAccessibilityService : AccessibilityService() {
                 )
                 val intersection = Rect(dock)
                 intersection.intersect(bounds)
-                val overlap = if (bounds.width() > 0 && bounds.height() > 0)
-                    intersection.width().toFloat() * intersection.height() / (bounds.width().toFloat() * bounds.height())
-                else 0f
+                val overlap = if (bounds.width() > 0 && bounds.height() > 0) {
+                    intersection.width().toFloat() * intersection.height() /
+                        (bounds.width().toFloat() * bounds.height())
+                } else 0f
                 val fitsDock = dock.width() > 0 && dock.height() > 0 && overlap >= 0.12f
                 if (fitsDock) {
-                    log("ACCESSIBILITY_DOCK", "Mini overlay berada di area dock; jendela dibiarkan terlihat. bounds=$bounds dock=$dock")
+                    log("ACCESSIBILITY_DOCK", "Mini overlay berada di area dock; dibiarkan terlihat. bounds=$bounds dock=$dock")
                     removeMask()
                     return
                 }
                 match = Rect(bounds)
-                log("ACCESSIBILITY_TARGET", "Mini overlay terdeteksi; title='$title' type=${window.type} bounds=$bounds; menutup selain area dock.")
+                log("ACCESSIBILITY_TARGET", "Target mini overlay ditemukan; full-screen mask hanya menggambar area=$bounds")
                 break
             }
         }
+
         val summary = summaries.joinToString(" | ").take(3500)
         if (summary != lastReport) {
             log("ACCESS_WINDOWS", summary.ifBlank { "Tidak ada jendela yang dapat diakses." })
             lastReport = summary
         }
+
         if (match == null) {
-            // Window enumeration briefly drops the floating display during app/task
-            // transitions on this ROM. Keep the last cover briefly to avoid flashing.
             if (mask != null && pendingMaskRemoval == null) {
                 val removal = Runnable {
                     pendingMaskRemoval = null
                     if (lastBounds != null) {
                         removeMask()
-                        log("ACCESSIBILITY_MASK", "Overlay tidak muncul kembali setelah jeda transisi; mask dilepas.")
+                        log("ACCESSIBILITY_MASK", "Target overlay tidak muncul kembali setelah jeda transisi; mask dilepas.")
                     }
                 }
                 pendingMaskRemoval = removal
                 handler.postDelayed(removal, 1800L)
-                log("ACCESSIBILITY_MASK", "Jendela overlay sementara tidak terdeteksi; mask dipertahankan 1800ms.")
+                log("ACCESSIBILITY_MASK", "Target sementara tidak terdeteksi; mask dipertahankan 1800ms.")
             }
             return
         }
-        pendingMaskRemoval?.let { handler.removeCallbacks(it) }
+        pendingMaskRemoval?.let(handler::removeCallbacks)
         pendingMaskRemoval = null
         showMask(match!!)
     }
 
     private fun showMask(bounds: Rect) {
         val wm = windowManager ?: return
-        if (lastBounds == bounds && mask != null) return
-        val view = mask ?: View(this).apply {
-            setBackgroundColor(Color.BLACK)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }.also { mask = it }
+        val screen = Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        val clipped = Rect(bounds)
+        if (!clipped.intersect(screen)) {
+            log("ACCESSIBILITY_MASK", "Target berada di luar area layar; mask tidak diperbarui. bounds=$bounds")
+            return
+        }
+        val view = mask ?: FullScreenMaskView(this).also { mask = it }
+        view.setMaskBounds(clipped)
+
         val params = WindowManager.LayoutParams(
-            bounds.width().coerceAtLeast(1),
-            bounds.height().coerceAtLeast(1),
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.OPAQUE
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
-            x = bounds.left
-            y = bounds.top
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                fitInsetsTypes = 0
+                setFitInsetsIgnoringVisibility(true)
+            }
         }
+
         try {
-            if (view.parent == null) wm.addView(view, params) else wm.updateViewLayout(view, params)
-            lastBounds = Rect(bounds)
-            log("ACCESSIBILITY_MASK", "Mini overlay ditutup secara visual; bounds=$bounds; sentuhan diteruskan.")
+            if (view.parent == null) {
+                wm.addView(view, params)
+                log("ACCESSIBILITY_MASK", "Full-screen accessibility overlay terpasang; screen=${screen.width()}x${screen.height()}, target=$clipped, touch=pass-through.")
+            } else {
+                wm.updateViewLayout(view, params)
+            }
+            lastBounds = Rect(clipped)
+            view.invalidate()
         } catch (t: Throwable) {
             log("ACCESSIBILITY_MASK_ERROR", android.util.Log.getStackTraceString(t))
         }
     }
 
     private fun removeMask() {
-        pendingMaskRemoval?.let { handler.removeCallbacks(it) }
+        pendingMaskRemoval?.let(handler::removeCallbacks)
         pendingMaskRemoval = null
         val view = mask ?: return
-        runCatching { windowManager?.removeView(view) }
+        runCatching { windowManager?.removeViewImmediate(view) }
         mask = null
         lastBounds = null
-        log("ACCESSIBILITY_MASK", "Jendela overlay tidak terdeteksi; penutup dilepas.")
+        log("ACCESSIBILITY_MASK", "Full-screen accessibility overlay dilepas.")
     }
 
     private fun log(tag: String, message: String) {
@@ -173,5 +203,34 @@ class DisplayAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         removeMask()
         super.onDestroy()
+    }
+
+    private class FullScreenMaskView(context: android.content.Context) : View(context) {
+        private val paint = Paint().apply {
+            color = Color.BLACK
+            style = Paint.Style.FILL
+            isAntiAlias = false
+        }
+        private val maskBounds = Rect()
+
+        init {
+            setBackgroundColor(Color.TRANSPARENT)
+            setWillNotDraw(false)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            isClickable = false
+            isFocusable = false
+        }
+
+        fun setMaskBounds(bounds: Rect) {
+            if (maskBounds != bounds) {
+                maskBounds.set(bounds)
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (!maskBounds.isEmpty) canvas.drawRect(maskBounds, paint)
+        }
     }
 }
