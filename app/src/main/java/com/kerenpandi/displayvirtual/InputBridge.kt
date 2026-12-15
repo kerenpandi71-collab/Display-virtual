@@ -22,6 +22,8 @@ class InputBridge(
         const val TRANSACTION_INJECT_EVENT = 3
         private const val KIND_MOTION = 0
         private const val KIND_KEY = 1
+        /** Keep apps in touch mode so typing doesn't toggle focus highlights (screen flicker). */
+        private const val KEY_FLAGS = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
     }
 
     @Volatile var displayId = -1
@@ -37,18 +39,18 @@ class InputBridge(
 
     fun keyDown(code: Int, meta: Int, downTime: Long, repeat: Int = 0) {
         key(KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, repeat, meta,
-            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
+            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KEY_FLAGS, InputDevice.SOURCE_KEYBOARD))
     }
 
     fun keyUp(code: Int, meta: Int, downTime: Long) {
         key(KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, meta,
-            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD))
+            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KEY_FLAGS, InputDevice.SOURCE_KEYBOARD))
     }
 
     /** Types a character (symbols included) using the virtual keyboard map. */
     fun typeChar(c: Char) {
         val events = charMap?.getEvents(charArrayOf(c)) ?: return
-        events.forEach { key(it) }
+        events.forEach { key(KeyEvent.changeFlags(it, it.flags or KEY_FLAGS)) }
     }
 
     private inline fun send(kind: Int, write: (Parcel) -> Unit) {
