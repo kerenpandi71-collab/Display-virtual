@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var padStartX = 0f
     private var padStartY = 0f
     private var touchDownTime = 0L
+    private val touchInputExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var previewDownX = 0f
     private var previewDownY = 0f
     private var mirrorSourceWidth = 1080
@@ -595,7 +596,7 @@ class MainActivity : Activity() {
         val id = displayId
         if (id < 0) return
         val point = previewToDisplay(x, y)
-        Thread {
+        touchInputExecutor.execute {
             runCatching {
                 val data = Parcel.obtain()
                 val reply = Parcel.obtain()
@@ -617,7 +618,7 @@ class MainActivity : Activity() {
                     reply.recycle()
                 }
             }.onFailure { addLog("DIRECT_TOUCH_ERROR", android.util.Log.getStackTraceString(it)) }
-        }.start()
+        }
     }
 
     private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {
