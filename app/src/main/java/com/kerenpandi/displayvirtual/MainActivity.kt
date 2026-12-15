@@ -258,10 +258,12 @@ class MainActivity : Activity() {
         }
         previewFrame.addView(pointerOverlay, FrameLayout.LayoutParams(-1, -1))
         mirrorView.setOnTouchListener { view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); handlePreviewTouch(event) }
+        // Reserve enough vertical space for the complete laptop keyboard and fixed
+        // Start/Stop controls on short portrait screens.
         val squareSize = minOf(
             resources.displayMetrics.widthPixels - dp(52),
-            (resources.displayMetrics.heightPixels - dp(610)).coerceAtLeast(dp(210))
-        ).coerceAtLeast(dp(200))
+            (resources.displayMetrics.heightPixels - dp(690)).coerceAtLeast(dp(160))
+        ).coerceAtLeast(dp(160))
         screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, squareSize).apply { topMargin = dp(9) })
         content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
 
