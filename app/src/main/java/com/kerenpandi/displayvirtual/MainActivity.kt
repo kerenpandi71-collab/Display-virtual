@@ -202,20 +202,31 @@ class MainActivity : Activity() {
         previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
         pointerOverlay = object : View(this) {
-            private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat() }
-            private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(45, 145, 255); style = Paint.Style.FILL }
+            private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+                strokeJoin = Paint.Join.ROUND
+            }
+            private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; style = Paint.Style.FILL
+            }
+            private val arrow = android.graphics.Path().apply {
+                moveTo(0f, 0f)
+                lineTo(0f, dp(25).toFloat())
+                lineTo(dp(6).toFloat(), dp(19).toFloat())
+                lineTo(dp(11).toFloat(), dp(30).toFloat())
+                lineTo(dp(16).toFloat(), dp(27).toFloat())
+                lineTo(dp(11).toFloat(), dp(16).toFloat())
+                lineTo(dp(20).toFloat(), dp(16).toFloat())
+                close()
+            }
             override fun onDraw(canvas: Canvas) {
                 super.onDraw(canvas)
                 if (!pointerVisible) return
-                val x = pointerX
-                val y = pointerY
-                val radius = dp(9).toFloat()
-                canvas.drawCircle(x, y, radius, ring)
-                canvas.drawCircle(x, y, dp(2).toFloat(), dot)
-                canvas.drawLine(x - dp(14), y, x - radius, y, ring)
-                canvas.drawLine(x + radius, y, x + dp(14), y, ring)
-                canvas.drawLine(x, y - dp(14), x, y - radius, ring)
-                canvas.drawLine(x, y + radius, x, y + dp(14), ring)
+                canvas.save()
+                canvas.translate(pointerX, pointerY)
+                canvas.drawPath(arrow, outline)
+                canvas.drawPath(arrow, fill)
+                canvas.restore()
             }
         }.apply {
             isClickable = false
@@ -269,37 +280,49 @@ class MainActivity : Activity() {
                 cornerRadius = dp(9).toFloat()
             }
             setOnTouchListener { view, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; true }
+                val id = displayId
+                val usable = id >= 0 && ShizukuShell.granted() && mirrorView.width > 0 && mirrorView.height > 0
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x; downY = event.y
+                        if (!pointerVisible) {
+                            pointerX = mirrorView.width / 2f
+                            pointerY = mirrorView.height / 2f
+                        }
+                        pointerVisible = true
+                        pointerOverlay.visibility = View.VISIBLE
+                        pointerOverlay.invalidate()
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (usable) {
+                            val scale = 1.65f
+                            pointerX = (pointerX + (event.x - downX) * scale)
+                                .coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
+                            pointerY = (pointerY + (event.y - downY) * scale)
+                                .coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
+                            pointerOverlay.invalidate()
+                        }
+                        downX = event.x; downY = event.y
+                        true
+                    }
                     MotionEvent.ACTION_UP -> {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        val id = displayId
-                        if (id >= 0 && ShizukuShell.granted()) {
-                            val w = 1080
-                            val h = 1080
-                            val pw = (view.width.takeIf { it > 0 } ?: w).toFloat()
-                            val ph = (view.height.takeIf { it > 0 } ?: h).toFloat()
-                            val x1 = (downX / pw * w).toInt().coerceIn(0, w - 1)
-                            val y1 = (downY / ph * h).toInt().coerceIn(0, h - 1)
-                            val x2 = (x1 + dx / pw * w).toInt().coerceIn(0, w - 1)
-                            val y2 = (y1 + dy / ph * h).toInt().coerceIn(0, h - 1)
-                            addLog("TOUCHPAD", "Input display=$id; from=$x1,$y1 to=$x2,$y2")
+                        if (usable) {
+                            val point = previewToDisplay(pointerX, pointerY)
                             Thread {
                                 runCatching {
-                                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) < dp(8)) {
-                                        ShizukuShell.run("input -d $id tap $x1 $y1")
-                                    } else {
-                                        ShizukuShell.run("input -d $id swipe $x1 $y1 $x2 $y2 180")
-                                    }
+                                    ShizukuShell.run("input -d $id tap " + point.first + " " + point.second)
+                                    addLog("TOUCHPAD", "Pointer click display=" + id + " at=" + point.first + "," + point.second)
                                 }.onFailure { addLog("TOUCHPAD_ERROR", it.toString()) }
                             }.start()
                         }
                         true
                     }
+                    MotionEvent.ACTION_CANCEL -> true
                     else -> true
                 }
             }
+        }
         }
         inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(7) })
         inputTop.addView(dock, LinearLayout.LayoutParams(dp(92), dp(92)))
@@ -529,7 +552,9 @@ class MainActivity : Activity() {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 previewDownX = event.x; previewDownY = event.y
-                pointerX = event.x; pointerY = event.y; pointerVisible = true
+                pointerX = event.x.coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
+                pointerY = event.y.coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
+                pointerVisible = true
                 pointerOverlay.visibility = View.VISIBLE; pointerOverlay.invalidate(); return true
             }
             MotionEvent.ACTION_MOVE -> {
