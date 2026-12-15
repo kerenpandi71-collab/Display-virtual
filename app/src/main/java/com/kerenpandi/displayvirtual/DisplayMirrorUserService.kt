@@ -51,7 +51,7 @@ class DisplayMirrorUserService : Binder() {
                 setDisplayImePolicy(displayId, policy)
                 reply?.writeNoException()
             } catch (t: Throwable) {
-                reply?.writeException(t)
+                reply?.writeException(t as? Exception ?: RuntimeException(t))
             }
             return true
         }
