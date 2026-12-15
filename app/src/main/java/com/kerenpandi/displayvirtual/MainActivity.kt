@@ -178,10 +178,22 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        column.addView(TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(TextView(this).apply {
             text = "DISPLAY VIRTUAL"; textSize = 21f
             setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        })
+        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        header.addView(TextView(this).apply {
+            text = "⚙"; textSize = 21f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(48, 92, 160))
+            contentDescription = "Pengaturan"
+            setOnClickListener { showSettings() }
+        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        column.addView(header)
         status = TextView(this).apply {
             textSize = 11f; setTextColor(Color.rgb(160, 180, 205))
             setPadding(0, dp(4), 0, dp(8))
@@ -278,15 +290,6 @@ class MainActivity : Activity() {
         column.addView(actions)
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
 
-        val fab = TextView(this).apply {
-            text = "⚙"; textSize = 23f; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(48, 92, 160)); elevation = dp(12).toFloat()
-            setOnClickListener { showSettings() }
-        }
-        val fabSize = dp(48)
-        root.addView(fab, FrameLayout.LayoutParams(fabSize, fabSize, Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, dp(22), dp(66))
-        })
         setContentView(root)
     }
 
@@ -346,6 +349,7 @@ class MainActivity : Activity() {
             val result = runCatching {
                 val output = ShizukuShell.run("settings put global overlay_display_devices null")
                 addLog("SHELL", "Reset overlay_display_devices selesai; output=" + output.ifBlank { "(kosong)" })
+                Thread.sleep(450)
                 displayId = -1
             }
             runOnUiThread {
@@ -357,6 +361,11 @@ class MainActivity : Activity() {
                 mirrorController.release()
                 returnUiToActivity()
                 preview.text = "Virtual Display dihentikan"
+                // Bring the app's own pre-start control menu back to display 0.
+                // Do not let Android resume the last task that was running on Overlay Display.
+                startActivity(Intent(this@MainActivity, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
                 if (mirrorUserService != null) {
                     runCatching { Shizuku.unbindUserService(mirrorServiceArgs, mirrorServiceConnection, true) }
                     mirrorUserService = null
@@ -387,6 +396,25 @@ class MainActivity : Activity() {
     }
 
 
+    private fun setDisplayImePolicy(id: Int, policy: Int) {
+        val service = mirrorUserService?.takeIf { it.isBinderAlive } ?: return
+        runCatching {
+            val data = android.os.Parcel.obtain()
+            val reply = android.os.Parcel.obtain()
+            try {
+                data.writeInterfaceToken("com.kerenpandi.displayvirtual.IDisplayMirrorUserService")
+                data.writeInt(id)
+                data.writeInt(policy)
+                check(service.transact(4, data, reply, 0)) { "UserService tidak menerima kebijakan IME" }
+                reply.readException()
+                addLog("IME_POLICY", "Display=$id policy=$policy diterapkan; keyboard Android tetap aktif di display utama.")
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }.onFailure { addLog("IME_POLICY_ERROR", android.util.Log.getStackTraceString(it)) }
+    }
+
     private fun bindMirrorUserService() {
         if (mirrorUserService?.isBinderAlive == true) return
         try {
@@ -406,6 +434,9 @@ class MainActivity : Activity() {
             addLog("MIRROR_WAIT", "Display=$id menunggu binder UserService")
             return
         }
+        // Keep Android's IME hidden only on this virtual display. Gboard remains
+        // installed and available normally on the phone's primary display.
+        setDisplayImePolicy(id, 2)
         val display = dm.getDisplay(id)
         val metrics = android.util.DisplayMetrics()
         if (display == null) {
