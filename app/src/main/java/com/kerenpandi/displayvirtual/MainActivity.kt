@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var mirrorView: SurfaceView
     private lateinit var mirrorController: DisplayMirrorController
     private lateinit var root: FrameLayout
+    private var uiHosted = false
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { addLog("SHIZUKU", "Binder tersambung"); refreshStatus() } }
     private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { mirrorUserService = null; addLog("SHIZUKU", "Binder terputus"); refreshStatus() } }
@@ -103,9 +104,52 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        if (displayId >= 0) hostUiInOverlay()
+    }
+
+    /**
+     * Pindahkan seluruh UI (preview + touchpad + keyboard) ke window accessibility overlay.
+     * Window ini berada di atas jendela sistem "Overlay #1", sehingga jendela mini itu tertutup
+     * oleh UI kita sendiri. Layout tetap sama: desktop TIDAK menjadi fullscreen.
+     */
+    private fun hostUiInOverlay(): Boolean {
+        if (uiHosted) return true
+        val service = DisplayAccessibilityService.instance
+        if (service == null) {
+            addLog("HOST", "Accessibility service belum aktif; UI tetap di activity")
+            return false
+        }
+        setContentView(View(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) })
+        root.setPadding(0, systemBarHeight("status_bar_height"), 0, systemBarHeight("navigation_bar_height"))
+        val ok = service.showHost(root)
+        if (!ok) {
+            root.setPadding(0, 0, 0, 0)
+            setContentView(root)
+            addLog("HOST_ERROR", "Gagal memindahkan UI ke accessibility overlay")
+            return false
+        }
+        uiHosted = true
+        addLog("HOST", "UI dipindah ke accessibility overlay; Overlay #1 tertutup")
+        return true
+    }
+
+    private fun returnUiToActivity() {
+        if (!uiHosted) return
+        DisplayAccessibilityService.instance?.removeHost(root)
+        (root.parent as? android.view.ViewGroup)?.removeView(root)
+        root.setPadding(0, 0, 0, 0)
+        uiHosted = false
+        if (!isFinishing && !isDestroyed) setContentView(root)
+        addLog("HOST", "UI dikembalikan ke activity")
+    }
+
+    private fun systemBarHeight(name: String): Int {
+        val id = resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else 0
     }
 
     override fun onDestroy() {
+        if (uiHosted) { DisplayAccessibilityService.instance?.removeHost(root); uiHosted = false }
         mirrorController.release()
         if (mirrorUserService != null && ShizukuShell.available()) {
             runCatching { Shizuku.unbindUserService(mirrorServiceArgs, mirrorServiceConnection, true) }
@@ -150,7 +194,7 @@ class MainActivity : Activity() {
         val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 8, 14)) }
         mirrorView = SurfaceView(this)
         preview = TextView(this).apply {
-            text = "Belum ada Virtual Display\\nTekan MULAI DISPLAY"
+            text = "Belum ada Virtual Display\nTekan MULAI DISPLAY"
             gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
             textSize = 15f; setTextColor(Color.LTGRAY)
             setBackgroundColor(Color.TRANSPARENT)
@@ -197,7 +241,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val dock = TextView(this).apply {
-            text = "MINI\\nOVERLAY\\nDROP HERE"
+            text = "MINI\nOVERLAY\nDROP HERE"
             gravity = Gravity.CENTER
             textSize = 8f
             setTextColor(Color.rgb(185, 200, 220))
@@ -216,7 +260,7 @@ class MainActivity : Activity() {
             })
         }
         val pad = TextView(this).apply {
-            text = "TOUCHPAD\\n\\nGeser = pointer   •   Ketuk = klik"
+            text = "TOUCHPAD\n\nGeser = pointer   •   Ketuk = klik"
             gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
             textSize = 11f; setTextColor(Color.rgb(205, 215, 230))
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -391,6 +435,7 @@ class MainActivity : Activity() {
                     preview.text = if (id >= 0) "Mencoba mirror Display ID: $id…" else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
                     if (id >= 0) {
                         pendingMirrorDisplayId = id
+                        hostUiInOverlay()
                         mirrorView.post { if (mirrorView.holder.surface.isValid) attachPendingMirror(id) }
                     }
                     refreshStatus()
@@ -412,6 +457,7 @@ class MainActivity : Activity() {
                 result.onSuccess {
                 pendingMirrorDisplayId = -1
                 mirrorController.release()
+                returnUiToActivity()
                 preview.text = "Virtual Display dihentikan"
                 if (mirrorUserService != null) {
                     runCatching { Shizuku.unbindUserService(mirrorServiceArgs, mirrorServiceConnection, true) }
@@ -426,16 +472,20 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
+        returnUiToActivity()
+        var skipRehost = false
         val items = arrayOf("Izin Shizuku / ADB", "Izin tampil di atas aplikasi (Overlay)", "Aktifkan Accessibility", "Refresh status izin", "Log diagnosis • salin / hapus")
         android.app.AlertDialog.Builder(this).setTitle("Pengaturan & Perizinan").setItems(items) { _, which ->
             when (which) {
-                0 -> if (Shizuku.pingBinder()) { if (!ShizukuShell.granted()) Shizuku.requestPermission(requestCode) else toast("Shizuku sudah diizinkan") } else toast("Buka aplikasi Shizuku dan mulai service")
-                1 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                0 -> if (Shizuku.pingBinder()) { if (!ShizukuShell.granted()) { skipRehost = true; Shizuku.requestPermission(requestCode) } else toast("Shizuku sudah diizinkan") } else toast("Buka aplikasi Shizuku dan mulai service")
+                1 -> { skipRehost = true; startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                2 -> { skipRehost = true; startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 3 -> refreshStatus()
-                4 -> showDiagnosticLog()
+                4 -> { skipRehost = true; showDiagnosticLog() }
             }
-        }.setNegativeButton("Tutup", null).show()
+        }.setNegativeButton("Tutup", null)
+            .setOnDismissListener { if (!skipRehost && displayId >= 0) hostUiInOverlay() }
+            .show()
     }
 
 
@@ -454,7 +504,7 @@ class MainActivity : Activity() {
         if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid || mirrorController.isAttached()) return
         val service = mirrorUserService
         if (service == null || !service.isBinderAlive) {
-            preview.text = "Display aktif (ID $id)\\nMenunggu Shizuku UserService…"
+            preview.text = "Display aktif (ID $id)\nMenunggu Shizuku UserService…"
             addLog("MIRROR_WAIT", "Display=$id menunggu binder UserService")
             return
         }
@@ -470,7 +520,7 @@ class MainActivity : Activity() {
         mirrorSourceHeight = metrics.heightPixels
         val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
         if (attached) { preview.visibility = View.GONE; addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif") } else preview.visibility = View.VISIBLE
-        preview.text = if (attached) "" else "Display aktif (ID $id)\\nMirror gagal. Buka Log Diagnosis."
+        preview.text = if (attached) "" else "Display aktif (ID $id)\nMirror gagal. Buka Log Diagnosis."
     }
 
     private fun handlePreviewTouch(event: MotionEvent): Boolean {
@@ -540,6 +590,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(logView); setBackgroundColor(Color.rgb(8, 12, 19)) }
         val dialog = android.app.AlertDialog.Builder(this).setTitle("Log Diagnosis").setView(scroll)
             .setPositiveButton("Salin", null).setNeutralButton("Hapus", null).setNegativeButton("Tutup", null).create()
+        dialog.setOnDismissListener { if (displayId >= 0) hostUiInOverlay() }
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

@@ -30,10 +30,60 @@ class DisplayAccessibilityService : AccessibilityService() {
     private var lastReport = ""
     private val handler = Handler(Looper.getMainLooper())
     private var pendingMaskRemoval: Runnable? = null
+    private var hostView: View? = null
+
+    companion object {
+        @Volatile var instance: DisplayAccessibilityService? = null
+            private set
+    }
+
+    /** Menampilkan UI aplikasi di atas jendela "Overlay #1" (touchable, layout tetap). */
+    fun showHost(view: View): Boolean {
+        val wm = windowManager ?: return false
+        removeMask()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.OPAQUE
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                fitInsetsTypes = 0
+                setFitInsetsIgnoringVisibility(true)
+            }
+        }
+        return try {
+            if (view.parent == null) wm.addView(view, params) else wm.updateViewLayout(view, params)
+            hostView = view
+            log("ACCESSIBILITY_HOST", "UI aplikasi di-host di accessibility overlay; Overlay #1 tertutup.")
+            true
+        } catch (t: Throwable) {
+            log("ACCESSIBILITY_HOST_ERROR", android.util.Log.getStackTraceString(t))
+            false
+        }
+    }
+
+    fun removeHost(view: View) {
+        if (hostView !== view) return
+        runCatching { windowManager?.removeViewImmediate(view) }
+        hostView = null
+        log("ACCESSIBILITY_HOST", "UI aplikasi dilepas dari accessibility overlay.")
+        scanOverlayWindow()
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        instance = this
         log("ACCESSIBILITY", "Service terhubung; full-screen non-touchable overlay siap.")
         scanOverlayWindow()
     }
@@ -48,6 +98,7 @@ class DisplayAccessibilityService : AccessibilityService() {
 
     private fun scanOverlayWindow() {
         if (Build.VERSION.SDK_INT < 21) return
+        if (hostView != null) { if (mask != null) removeMask(); return }
         var match: Rect? = null
         val summaries = ArrayList<String>()
         for (window in windows.orEmpty()) {
@@ -201,6 +252,9 @@ class DisplayAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        instance = null
+        hostView?.let { runCatching { windowManager?.removeViewImmediate(it) } }
+        hostView = null
         removeMask()
         super.onDestroy()
     }
