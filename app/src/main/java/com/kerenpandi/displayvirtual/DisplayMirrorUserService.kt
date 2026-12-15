@@ -13,6 +13,7 @@ class DisplayMirrorUserService : Binder() {
     companion object {
         private const val DESCRIPTOR = "com.kerenpandi.displayvirtual.IDisplayMirrorUserService"
         private const val TRANSACTION_MIRROR_DISPLAY = 1
+        private const val TRANSACTION_INJECT_TOUCH = 2
         private const val TRANSACTION_DESTROY = 16777115
     }
 
@@ -27,21 +28,63 @@ class DisplayMirrorUserService : Binder() {
             }.start()
             return true
         }
-        if (code != TRANSACTION_MIRROR_DISPLAY) return super.onTransact(code, data, reply, flags)
+        if (code != TRANSACTION_MIRROR_DISPLAY && code != TRANSACTION_INJECT_TOUCH) {
+            return super.onTransact(code, data, reply, flags)
+        }
 
         data.enforceInterface(DESCRIPTOR)
-        val displayId = data.readInt()
         try {
-            val surface = createWmsMirror(displayId)
-            reply?.writeNoException()
-            reply?.writeInt(1)
-            reply?.writeTypedObject(surface, 0)
+            if (code == TRANSACTION_MIRROR_DISPLAY) {
+                val displayId = data.readInt()
+                val surface = createWmsMirror(displayId)
+                reply?.writeNoException()
+                reply?.writeInt(1)
+                reply?.writeTypedObject(surface, 0)
+            } else {
+                val displayId = data.readInt()
+                val downTime = data.readLong()
+                val eventTime = data.readLong()
+                val action = data.readInt()
+                val x = data.readFloat()
+                val y = data.readFloat()
+                injectTouch(displayId, downTime, eventTime, action, x, y)
+                reply?.writeNoException()
+                reply?.writeInt(1)
+            }
         } catch (t: Throwable) {
             reply?.writeNoException()
             reply?.writeInt(0)
             reply?.writeString(android.util.Log.getStackTraceString(t.cause ?: t))
         }
         return true
+    }
+
+    private fun injectTouch(
+        displayId: Int,
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float
+    ) {
+        val event = android.view.MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
+        try {
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
+            event.javaClass.methods.firstOrNull {
+                it.name == "setDisplayId" && it.parameterTypes.size == 1
+            }?.invoke(event, displayId)
+            val managerClass = Class.forName("android.hardware.input.InputManager")
+            val manager = managerClass.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+            val inject = managerClass.getDeclaredMethod(
+                "injectInputEvent",
+                android.view.InputEvent::class.java,
+                Int::class.javaPrimitiveType
+            ).apply { isAccessible = true }
+            val accepted = inject.invoke(manager, event, 0) as? Boolean ?: false
+            if (!accepted) error("InputManager menolak MotionEvent untuk displayId=$displayId")
+        } finally {
+            event.recycle()
+        }
     }
 
     private fun createWmsMirror(displayId: Int): SurfaceControl {
