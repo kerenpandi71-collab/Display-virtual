@@ -15,6 +15,7 @@ class DisplayMirrorUserService : Binder() {
         private const val TRANSACTION_MIRROR_DISPLAY = 1
         private const val TRANSACTION_INJECT_TOUCH = 2
         private const val TRANSACTION_INJECT_EVENT = 3
+        private const val TRANSACTION_SET_DISPLAY_IME_POLICY = 4
         private const val TRANSACTION_DESTROY = 16777115
     }
 
@@ -40,6 +41,18 @@ class DisplayMirrorUserService : Binder() {
                 }
                 injectEvent(event, displayId)
             }.onFailure { android.util.Log.w("DisplayVirtual", "inject failed", it) }
+            return true
+        }
+        if (code == TRANSACTION_SET_DISPLAY_IME_POLICY) {
+            data.enforceInterface(DESCRIPTOR)
+            try {
+                val displayId = data.readInt()
+                val policy = data.readInt()
+                setDisplayImePolicy(displayId, policy)
+                reply?.writeNoException()
+            } catch (t: Throwable) {
+                reply?.writeException(t)
+            }
             return true
         }
         if (code != TRANSACTION_MIRROR_DISPLAY && code != TRANSACTION_INJECT_TOUCH) {
@@ -137,6 +150,25 @@ class DisplayMirrorUserService : Binder() {
         } finally {
             if (event is android.view.MotionEvent) event.recycle()
         }
+    }
+
+    private fun setDisplayImePolicy(displayId: Int, policy: Int) {
+        val serviceManager = Class.forName("android.os.ServiceManager")
+        val getService = serviceManager.getDeclaredMethod("getService", String::class.java)
+        val windowBinder = getService.invoke(null, "window") as? IBinder
+            ?: error("Binder WindowManagerService tidak ditemukan untuk kebijakan IME")
+        val stub = Class.forName("android.view.IWindowManager\$Stub")
+        val asInterface = stub.getDeclaredMethod("asInterface", IBinder::class.java)
+        val windowManager = asInterface.invoke(null, windowBinder)
+            ?: error("IWindowManager tidak tersedia untuk kebijakan IME")
+        val api = Class.forName("android.view.IWindowManager")
+        val method = api.getDeclaredMethod(
+            "setDisplayImePolicy",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        )
+        method.invoke(windowManager, displayId, policy)
+        android.util.Log.i("DisplayVirtual", "Display IME policy=$policy diterapkan pada displayId=$displayId")
     }
 
     private fun createWmsMirror(displayId: Int): SurfaceControl {
