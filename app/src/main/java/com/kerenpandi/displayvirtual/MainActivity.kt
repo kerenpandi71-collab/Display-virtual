@@ -30,6 +30,9 @@ class MainActivity : Activity() {
     private var pendingMirrorDisplayId = -1
     private var downX = 0f
     private var downY = 0f
+    private var padStartX = 0f
+    private var padStartY = 0f
+    private var touchDownTime = 0L
     private var previewDownX = 0f
     private var previewDownY = 0f
     private var mirrorSourceWidth = 1080
@@ -285,6 +288,7 @@ class MainActivity : Activity() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = event.x; downY = event.y
+                        padStartX = event.x; padStartY = event.y
                         if (!pointerVisible) {
                             pointerX = mirrorView.width / 2f
                             pointerY = mirrorView.height / 2f
@@ -307,12 +311,16 @@ class MainActivity : Activity() {
                         true
                     }
                     MotionEvent.ACTION_UP -> {
-                        if (usable) {
+                        val moved = kotlin.math.hypot(
+                            (event.x - padStartX).toDouble(),
+                            (event.y - padStartY).toDouble()
+                        ) > dp(8)
+                        if (usable && !moved) {
                             val point = previewToDisplay(pointerX, pointerY)
                             Thread {
                                 runCatching {
                                     ShizukuShell.run("input -d $id tap " + point.first + " " + point.second)
-                                    addLog("TOUCHPAD", "Pointer click display=" + id + " at=" + point.first + "," + point.second)
+                                    addLog("TOUCHPAD", "Tap klik display=" + id + " at=" + point.first + "," + point.second)
                                 }.onFailure { addLog("TOUCHPAD_ERROR", it.toString()) }
                             }.start()
                         }
@@ -550,37 +558,66 @@ class MainActivity : Activity() {
         if (id < 0 || !ShizukuShell.granted()) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                previewDownX = event.x; previewDownY = event.y
+                previewDownX = event.x
+                previewDownY = event.y
+                touchDownTime = event.downTime
                 pointerX = event.x.coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
                 pointerY = event.y.coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
                 pointerVisible = true
-                pointerOverlay.visibility = View.VISIBLE; pointerOverlay.invalidate(); return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                pointerX = event.x; pointerY = event.y; pointerOverlay.invalidate(); return true
-            }
-            MotionEvent.ACTION_UP -> {
-                pointerX = event.x; pointerY = event.y; pointerOverlay.invalidate()
-                val start = previewToDisplay(previewDownX, previewDownY)
-                val end = previewToDisplay(event.x, event.y)
-                val distance = kotlin.math.abs(event.x - previewDownX) + kotlin.math.abs(event.y - previewDownY)
-                val duration = (event.eventTime - event.downTime).coerceIn(80L, 900L)
-                Thread {
-                    runCatching {
-                        if (distance < dp(10)) {
-                            ShizukuShell.run("input -d " + id + " tap " + end.first + " " + end.second)
-                            addLog("PREVIEW_TOUCH", "Tap display=" + id + " x=" + end.first + " y=" + end.second)
-                        } else {
-                            ShizukuShell.run("input -d " + id + " swipe " + start.first + " " + start.second + " " + end.first + " " + end.second + " " + duration)
-                            addLog("PREVIEW_TOUCH", "Drag display=" + id + " from=" + start.first + "," + start.second + " to=" + end.first + "," + end.second + " duration=" + duration + "ms")
-                        }
-                    }.onFailure { addLog("PREVIEW_TOUCH_ERROR", android.util.Log.getStackTraceString(it)) }
-                }.start()
+                pointerOverlay.visibility = View.VISIBLE
+                pointerOverlay.invalidate()
+                injectDirectTouch(MotionEvent.ACTION_DOWN, event.x, event.y, event.downTime, event.eventTime)
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> return true
+            MotionEvent.ACTION_MOVE -> {
+                pointerX = event.x.coerceIn(1f, (mirrorView.width - dp(22)).coerceAtLeast(1).toFloat())
+                pointerY = event.y.coerceIn(1f, (mirrorView.height - dp(32)).coerceAtLeast(1).toFloat())
+                pointerOverlay.invalidate()
+                injectDirectTouch(MotionEvent.ACTION_MOVE, event.x, event.y, event.downTime, event.eventTime)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                pointerX = event.x
+                pointerY = event.y
+                pointerOverlay.invalidate()
+                injectDirectTouch(MotionEvent.ACTION_UP, event.x, event.y, event.downTime, event.eventTime)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                injectDirectTouch(MotionEvent.ACTION_CANCEL, event.x, event.y, event.downTime, event.eventTime)
+                return true
+            }
         }
         return true
+    }
+
+    private fun injectDirectTouch(action: Int, x: Float, y: Float, downTime: Long, eventTime: Long) {
+        val id = displayId
+        if (id < 0) return
+        val point = previewToDisplay(x, y)
+        Thread {
+            runCatching {
+                val data = Parcel.obtain()
+                val reply = Parcel.obtain()
+                try {
+                    data.writeInterfaceToken("com.kerenpandi.displayvirtual.IDisplayMirrorUserService")
+                    data.writeInt(id)
+                    data.writeLong(downTime)
+                    data.writeLong(eventTime)
+                    data.writeInt(action)
+                    data.writeFloat(point.first.toFloat())
+                    data.writeFloat(point.second.toFloat())
+                    if (!mirrorUserService!!.transact(2, data, reply, 0)) {
+                        error("UserService menolak event sentuhan")
+                    }
+                    reply.readException()
+                    if (reply.readInt() != 1) error(reply.readString() ?: "InputManager gagal menerima sentuhan")
+                } finally {
+                    data.recycle()
+                    reply.recycle()
+                }
+            }.onFailure { addLog("DIRECT_TOUCH_ERROR", android.util.Log.getStackTraceString(it)) }
+        }.start()
     }
 
     private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {
