@@ -71,7 +71,7 @@ class LaptopDeck(
             }
             setOnTouchListener(TouchpadGestures())
         }
-        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(118)))
+        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(100)))
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(mouseButton("", MotionEvent.BUTTON_PRIMARY, left = true),
             LinearLayout.LayoutParams(0, dpi(30), 1f).apply { topMargin = dpi(3); marginEnd = dpi(2) })
@@ -264,7 +264,7 @@ class LaptopDeck(
         rows.forEach { row ->
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             row.forEach { key ->
-                val lp = LinearLayout.LayoutParams(0, dpi(42), key.weight).apply { setMargins(dpi(2), dpi(3), dpi(2), dpi(3)) }
+                val lp = LinearLayout.LayoutParams(0, dpi(37), key.weight).apply { setMargins(dpi(2), dpi(2), dpi(2), dpi(2)) }
                 if (key.label.isEmpty() && key.code == 0) line.addView(View(context), lp) else line.addView(keyView(key), lp)
             }
             keyboardBox.addView(line)
