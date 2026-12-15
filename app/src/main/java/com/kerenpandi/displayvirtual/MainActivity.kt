@@ -323,7 +323,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-        }
         inputTop.addView(pad, LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(7) })
         inputTop.addView(dock, LinearLayout.LayoutParams(dp(92), dp(92)))
         inputCard.addView(inputTop, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
