@@ -49,7 +49,9 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
                 reply.recycle()
             }
 
-            val scale = minOf(
+            // Fill the preview width. Portrait uses a centered vertical crop
+            // rather than shrinking the image and leaving side gutters.
+            val scale = maxOf(
                 target.width.toFloat() / sourceWidth.toFloat(),
                 target.height.toFloat() / sourceHeight.toFloat()
             )
