@@ -123,7 +123,7 @@ class VirtualMouse(private val bridge: InputBridge) {
         // Button transitions always flush first, preserving DOWN/MOVE/UP ordering.
         if (!movePending) {
             movePending = true
-            moveHandler.postDelayed(flushMove, 8L)
+            moveHandler.postDelayed(flushMove, 16L)
         }
     }
 
