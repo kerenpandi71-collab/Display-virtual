@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var mirrorView: SurfaceView
     private lateinit var mirrorController: DisplayMirrorController
     private lateinit var root: FrameLayout
+    private lateinit var settingsButton: View
     private var uiHosted = false
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { addLog("SHIZUKU", "Binder tersambung"); refreshStatus() } }
@@ -129,9 +130,12 @@ class MainActivity : Activity() {
             return false
         }
         setContentView(View(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) })
+        // Settings is available only in the pre-start control screen, never over the desktop keyboard.
+        settingsButton.visibility = View.GONE
         root.setPadding(0, systemBarHeight("status_bar_height"), 0, systemBarHeight("navigation_bar_height"))
         val ok = service.showHost(root)
         if (!ok) {
+            settingsButton.visibility = View.VISIBLE
             root.setPadding(0, 0, 0, 0)
             setContentView(root)
             addLog("HOST_ERROR", "Gagal memindahkan UI ke accessibility overlay")
@@ -148,6 +152,7 @@ class MainActivity : Activity() {
         (root.parent as? android.view.ViewGroup)?.removeView(root)
         root.setPadding(0, 0, 0, 0)
         uiHosted = false
+        settingsButton.visibility = View.VISIBLE
         if (!isFinishing && !isDestroyed) setContentView(root)
         addLog("HOST", "UI dikembalikan ke activity")
     }
@@ -180,19 +185,16 @@ class MainActivity : Activity() {
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
-        header.addView(TextView(this).apply {
-            text = "DISPLAY VIRTUAL"; textSize = 21f
-            setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        header.addView(TextView(this).apply {
+        settingsButton = TextView(this).apply {
             text = "⚙"; textSize = 21f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.rgb(48, 92, 160))
             contentDescription = "Pengaturan"
             setOnClickListener { showSettings() }
-        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        }
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         column.addView(header)
         status = TextView(this).apply {
             textSize = 11f; setTextColor(Color.rgb(160, 180, 205))
