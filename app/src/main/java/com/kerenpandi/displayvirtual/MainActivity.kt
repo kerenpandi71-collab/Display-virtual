@@ -308,7 +308,9 @@ class MainActivity : Activity() {
             onNotReady = { toast("Mulai Virtual Display terlebih dahulu") }
         )
         inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
-        inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = if (portraitLayout) dp(26) else dp(8)
+        })
         content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = if (portraitLayout) dp(4) else dp(10)
         })
@@ -522,8 +524,11 @@ class MainActivity : Activity() {
         return true
     }
 
+    // Portrait preview uses center-crop: fill the complete width instead of
+    // letterboxing the square virtual display with empty side margins.
     private fun previewScale(): Float =
-        minOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
+        if (mirrorView.width <= 0 || mirrorView.height <= 0) 1f
+        else maxOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
 
     private fun previewFitScaleWidth(): Float = (mirrorSourceWidth * previewScale()).coerceAtLeast(1f)
 
@@ -542,7 +547,7 @@ class MainActivity : Activity() {
     }
 
     private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {
-        val scale = minOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
+        val scale = previewScale()
         val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
         val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
         val mappedX = ((x - left) / scale).toInt().coerceIn(0, mirrorSourceWidth - 1)
