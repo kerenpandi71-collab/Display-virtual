@@ -28,14 +28,24 @@ class InputBridge(
 
     @Volatile var displayId = -1
     private var lastErrorAt = 0L
+    // Keep Binder serialization off the UI thread. One worker preserves keyboard/mouse event order.
+    private val dispatch = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "DisplayVirtual-Input").apply { isDaemon = true }
+    }
     private val charMap: KeyCharacterMap? by lazy {
         runCatching { KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD) }.getOrNull()
     }
 
     val ready: Boolean get() = displayId >= 0 && binder()?.isBinderAlive == true
 
-    fun motion(event: MotionEvent) = send(KIND_MOTION) { event.writeToParcel(it, 0) }
-    fun key(event: KeyEvent) = send(KIND_KEY) { event.writeToParcel(it, 0) }
+    fun motion(event: MotionEvent) {
+        val snapshot = MotionEvent.obtain(event)
+        enqueue(KIND_MOTION, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
+    }
+    fun key(event: KeyEvent) {
+        val snapshot = KeyEvent.obtain(event)
+        enqueue(KIND_KEY, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
+    }
 
     fun keyDown(code: Int, meta: Int, downTime: Long, repeat: Int = 0) {
         key(KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, repeat, meta,
@@ -53,25 +63,33 @@ class InputBridge(
         events.forEach { key(KeyEvent.changeFlags(it, it.flags or KEY_FLAGS)) }
     }
 
-    private inline fun send(kind: Int, write: (Parcel) -> Unit) {
-        val id = displayId
-        val service = binder() ?: return
-        if (id < 0) return
-        val data = Parcel.obtain()
+    private fun enqueue(kind: Int, write: (Parcel, Int) -> Unit, dispose: () -> Unit) {
+        val targetDisplay = displayId
+        if (targetDisplay < 0) { dispose(); return }
         try {
-            data.writeInterfaceToken(DESCRIPTOR)
-            data.writeInt(id)
-            data.writeInt(kind)
-            write(data)
-            service.transact(TRANSACTION_INJECT_EVENT, data, null, IBinder.FLAG_ONEWAY)
-        } catch (t: Throwable) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastErrorAt > 2000) {
-                lastErrorAt = now
-                log("INPUT_ERROR", android.util.Log.getStackTraceString(t))
+            dispatch.execute {
+                val data = Parcel.obtain()
+                try {
+                    val service = binder()
+                    if (service == null || !service.isBinderAlive) return@execute
+                    data.writeInterfaceToken(DESCRIPTOR)
+                    data.writeInt(targetDisplay)
+                    data.writeInt(kind)
+                    write(data, 0)
+                    service.transact(TRANSACTION_INJECT_EVENT, data, null, IBinder.FLAG_ONEWAY)
+                } catch (t: Throwable) {
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastErrorAt > 2000) {
+                        lastErrorAt = now
+                        log("INPUT_ERROR", android.util.Log.getStackTraceString(t))
+                    }
+                } finally {
+                    data.recycle()
+                    dispose()
+                }
             }
-        } finally {
-            data.recycle()
+        } catch (t: java.util.concurrent.RejectedExecutionException) {
+            dispose()
         }
     }
 }
