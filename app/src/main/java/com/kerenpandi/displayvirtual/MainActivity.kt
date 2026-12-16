@@ -488,7 +488,10 @@ class MainActivity : Activity() {
         virtualMouse.height = metrics.heightPixels
         virtualMouse.x = metrics.widthPixels / 2f
         virtualMouse.y = metrics.heightPixels / 2f
-        val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
+        val attached = mirrorController.attach(
+            id, mirrorView, service, metrics.widthPixels, metrics.heightPixels,
+            fillWidth = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+        )
         preview.visibility = View.GONE
         if (attached) addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif")
         else addLog("MIRROR_ERROR", "Mirror gagal dipasang untuk display=$id; periksa Log Diagnosis.")
@@ -526,9 +529,13 @@ class MainActivity : Activity() {
 
     // Portrait preview uses center-crop: fill the complete width instead of
     // letterboxing the square virtual display with empty side margins.
-    private fun previewScale(): Float =
-        if (mirrorView.width <= 0 || mirrorView.height <= 0) 1f
-        else maxOf(mirrorView.width.toFloat() / mirrorSourceWidth, mirrorView.height.toFloat() / mirrorSourceHeight)
+    private fun previewScale(): Float {
+        if (mirrorView.width <= 0 || mirrorView.height <= 0) return 1f
+        val widthScale = mirrorView.width.toFloat() / mirrorSourceWidth
+        val heightScale = mirrorView.height.toFloat() / mirrorSourceHeight
+        return if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
+            maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
+    }
 
     private fun previewFitScaleWidth(): Float = (mirrorSourceWidth * previewScale()).coerceAtLeast(1f)
 
