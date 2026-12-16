@@ -179,9 +179,11 @@ class MainActivity : Activity() {
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
 
+        val portraitLayout = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            if (portraitLayout) setPadding(0, 0, 0, dp(4))
+            else setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -201,6 +203,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         column.addView(status)
+        if (portraitLayout) {
+            header.visibility = View.GONE
+            status.visibility = View.GONE
+        }
 
         val scroll = ScrollView(this).apply {
             isFillViewport = false
@@ -208,8 +214,13 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val screenCard = panel()
-        screenCard.addView(TextView(this).apply {
+        val screenCard = panel().apply {
+            if (portraitLayout) {
+                setPadding(0, 0, 0, 0)
+                setBackgroundColor(Color.BLACK)
+            }
+        }
+        if (!portraitLayout) screenCard.addView(TextView(this).apply {
             text = "VIRTUAL DISPLAY  •  PREVIEW  •  1080 × 1080"
             setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -217,10 +228,11 @@ class MainActivity : Activity() {
         val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 8, 14)) }
         mirrorView = SurfaceView(this)
         preview = TextView(this).apply {
-            text = "Belum ada Virtual Display\nTekan MULAI DISPLAY"
+            text = ""
             gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
             textSize = 15f; setTextColor(Color.LTGRAY)
             setBackgroundColor(Color.TRANSPARENT)
+            visibility = View.GONE
         }
         previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
@@ -262,15 +274,28 @@ class MainActivity : Activity() {
         mirrorView.setOnTouchListener { view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); handlePreviewTouch(event) }
         // Reserve enough vertical space for the complete laptop keyboard and fixed
         // Start/Stop controls on short portrait screens.
-        val squareSize = minOf(
-            resources.displayMetrics.widthPixels - dp(52),
-            (resources.displayMetrics.heightPixels - dp(690)).coerceAtLeast(dp(160))
-        ).coerceAtLeast(dp(160))
-        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, squareSize).apply { topMargin = dp(9) })
-        content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        val previewHeight = if (portraitLayout) {
+            minOf(dp(370), (resources.displayMetrics.heightPixels - dp(455)).coerceAtLeast(dp(285)))
+        } else {
+            minOf(
+                resources.displayMetrics.widthPixels - dp(52),
+                (resources.displayMetrics.heightPixels - dp(690)).coerceAtLeast(dp(160))
+            ).coerceAtLeast(dp(160))
+        }
+        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight).apply {
+            if (!portraitLayout) topMargin = dp(9)
+        })
+        content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = if (portraitLayout) dp(5) else dp(9)
+        })
 
-        val inputCard = panel()
-        inputCard.addView(TextView(this).apply {
+        val inputCard = panel().apply {
+            if (portraitLayout) {
+                setPadding(dp(7), dp(5), dp(7), dp(4))
+                setBackgroundColor(Color.rgb(16, 20, 28))
+            }
+        }
+        if (!portraitLayout) inputCard.addView(TextView(this).apply {
             text = "LAPTOP INPUT  •  TOUCHPAD + KEYBOARD"
             setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
@@ -284,13 +309,16 @@ class MainActivity : Activity() {
         )
         inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
         inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = if (portraitLayout) dp(4) else dp(10)
+        })
         scroll.addView(content)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
         actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
+        if (portraitLayout) actions.setPadding(dp(7), 0, dp(7), 0)
         column.addView(actions)
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
 
@@ -334,14 +362,16 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 result.onSuccess { id ->
-                    preview.text = if (id >= 0) "Mencoba mirror Display ID: $id…" else "Perintah terkirim, tetapi display belum terdeteksi. Periksa dukungan ROM."
+                    preview.text = ""
+                    preview.visibility = View.GONE
+                    if (id < 0) addLog("PREVIEW", "Display belum terdeteksi; lihat Log Diagnosis.")
                     if (id >= 0) {
                         pendingMirrorDisplayId = id
                         hostUiInOverlay()
                         mirrorView.post { if (mirrorView.holder.surface.isValid) attachPendingMirror(id) }
                     }
                     refreshStatus()
-                }.onFailure { preview.text = it.message ?: "Gagal membuat display"; refreshStatus() }
+                }.onFailure { addLog("DISPLAY_ERROR", it.message ?: "Gagal membuat display"); preview.visibility = View.GONE; refreshStatus() }
             }
         }.start()
     }
@@ -434,7 +464,8 @@ class MainActivity : Activity() {
         if (pendingMirrorDisplayId != id || !mirrorView.holder.surface.isValid || mirrorController.isAttached()) return
         val service = mirrorUserService
         if (service == null || !service.isBinderAlive) {
-            preview.text = "Display aktif (ID $id)\nMenunggu Shizuku UserService…"
+            preview.text = ""
+            preview.visibility = View.GONE
             addLog("MIRROR_WAIT", "Display=$id menunggu binder UserService")
             return
         }
@@ -456,8 +487,9 @@ class MainActivity : Activity() {
         virtualMouse.x = metrics.widthPixels / 2f
         virtualMouse.y = metrics.heightPixels / 2f
         val attached = mirrorController.attach(id, mirrorView, service, metrics.widthPixels, metrics.heightPixels)
-        if (attached) { preview.visibility = View.GONE; addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif") } else preview.visibility = View.VISIBLE
-        preview.text = if (attached) "" else "Display aktif (ID $id)\nMirror gagal. Buka Log Diagnosis."
+        preview.visibility = View.GONE
+        if (attached) addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif")
+        else addLog("MIRROR_ERROR", "Mirror gagal dipasang untuk display=$id; periksa Log Diagnosis.")
     }
 
     /** Direct touchscreen on the preview: full multi-touch, sent in real time. */
