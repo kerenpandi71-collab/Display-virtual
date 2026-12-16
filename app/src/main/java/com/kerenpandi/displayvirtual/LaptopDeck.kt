@@ -34,6 +34,7 @@ class LaptopDeck(
     private val onNotReady: () -> Unit
 ) {
     private val density = context.resources.displayMetrics.density
+    private val portraitLayout = context.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private fun dp(v: Float) = v * density
     private fun dpi(v: Int) = (v * density).toInt()
     private val handler = Handler(Looper.getMainLooper())
@@ -71,7 +72,7 @@ class LaptopDeck(
             }
             setOnTouchListener(TouchpadGestures())
         }
-        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(100)))
+        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(if (portraitLayout) 112 else 100)))
         val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         buttons.addView(mouseButton("", MotionEvent.BUTTON_PRIMARY, left = true),
             LinearLayout.LayoutParams(0, dpi(30), 1f).apply { topMargin = dpi(3); marginEnd = dpi(2) })
@@ -211,7 +212,7 @@ class LaptopDeck(
     fun buildKeyboard(): View {
         keyboardBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpi(4), dpi(6), dpi(4), dpi(6))
+            setPadding(dpi(if (portraitLayout) 1 else 4), dpi(6), dpi(if (portraitLayout) 1 else 4), dpi(6))
             background = GradientDrawable().apply { setColor(deckColor); cornerRadius = dp(14f) }
         }
         renderKeyboard()
@@ -264,7 +265,11 @@ class LaptopDeck(
         rows.forEach { row ->
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             row.forEach { key ->
-                val lp = LinearLayout.LayoutParams(0, dpi(37), key.weight).apply { setMargins(dpi(2), dpi(2), dpi(2), dpi(2)) }
+                val keyHeight = if (portraitLayout) 40 else 37
+                val keyGap = if (portraitLayout) 1 else 2
+                val lp = LinearLayout.LayoutParams(0, dpi(keyHeight), key.weight).apply {
+                    setMargins(dpi(keyGap), dpi(2), dpi(keyGap), dpi(2))
+                }
                 if (key.label.isEmpty() && key.code == 0) line.addView(View(context), lp) else line.addView(keyView(key), lp)
             }
             keyboardBox.addView(line)
