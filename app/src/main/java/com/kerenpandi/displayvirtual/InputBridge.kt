@@ -43,7 +43,7 @@ class InputBridge(
         enqueue(KIND_MOTION, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
     }
     fun key(event: KeyEvent) {
-        val snapshot = KeyEvent.obtain(event)
+        val snapshot = KeyEvent(event)
         enqueue(KIND_KEY, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
     }
 
