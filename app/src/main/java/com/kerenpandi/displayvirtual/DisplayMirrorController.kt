@@ -22,7 +22,8 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
         target: SurfaceView,
         userService: IBinder,
         sourceWidth: Int,
-        sourceHeight: Int
+        sourceHeight: Int,
+        fillWidth: Boolean = false
     ): Boolean {
         release()
         var leash: SurfaceControl? = null
@@ -51,10 +52,9 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
 
             // Fill the preview width. Portrait uses a centered vertical crop
             // rather than shrinking the image and leaving side gutters.
-            val scale = maxOf(
-                target.width.toFloat() / sourceWidth.toFloat(),
-                target.height.toFloat() / sourceHeight.toFloat()
-            )
+            val widthScale = target.width.toFloat() / sourceWidth.toFloat()
+            val heightScale = target.height.toFloat() / sourceHeight.toFloat()
+            val scale = if (fillWidth) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
             val fittedWidth = sourceWidth * scale
             val fittedHeight = sourceHeight * scale
             val left = (target.width - fittedWidth) / 2f
