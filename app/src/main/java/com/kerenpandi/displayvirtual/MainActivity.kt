@@ -321,8 +321,8 @@ class MainActivity : Activity() {
         bindMirrorUserService()
         Thread {
             val result = runCatching {
-                addLog("DISPLAY", "Mengirim perintah membuat overlay 1080x1080/240")
-                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '1080x1080/240'")
+                addLog("DISPLAY", "Mengirim perintah membuat overlay 720x720/200 untuk mengurangi beban GPU")
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x720/200'")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
                 val allExternal = dm.displays.filter { it.displayId != 0 }
