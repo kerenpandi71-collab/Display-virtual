@@ -72,13 +72,9 @@ class LaptopDeck(
             }
             setOnTouchListener(TouchpadGestures())
         }
-        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(if (portraitLayout) 112 else 100)))
-        val buttons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(mouseButton("", MotionEvent.BUTTON_PRIMARY, left = true),
-            LinearLayout.LayoutParams(0, dpi(30), 1f).apply { topMargin = dpi(3); marginEnd = dpi(2) })
-        buttons.addView(mouseButton("", MotionEvent.BUTTON_SECONDARY, left = false),
-            LinearLayout.LayoutParams(0, dpi(30), 1f).apply { topMargin = dpi(3); marginStart = dpi(2) })
-        box.addView(buttons)
+        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(if (portraitLayout) 124 else 100)))
+        // Tap-to-click and two-finger gestures stay active; remove the separate
+        // physical left/right click-button strip to free vertical space.
         return box
     }
 
