@@ -44,7 +44,7 @@ class InputBridge(
     }
     fun key(event: KeyEvent) {
         val snapshot = KeyEvent(event)
-        enqueue(KIND_KEY, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
+        enqueue(KIND_KEY, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { /* KeyEvent has no recycle API. */ }
     }
 
     fun keyDown(code: Int, meta: Int, downTime: Long, repeat: Int = 0) {
