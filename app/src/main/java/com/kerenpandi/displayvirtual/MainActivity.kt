@@ -196,6 +196,12 @@ class MainActivity : Activity() {
             contentDescription = "Pengaturan"
             setOnClickListener { showSettings() }
         }
+        if (portraitLayout) {
+            header.addView(action("MULAI DISPLAY") { startDisplay() },
+                LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
+            header.addView(action("STOP") { stopDisplay() },
+                LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginEnd = dp(7) })
+        }
         header.addView(settingsButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         column.addView(header)
         status = TextView(this).apply {
@@ -204,8 +210,9 @@ class MainActivity : Activity() {
         }
         column.addView(status)
         if (portraitLayout) {
-            header.visibility = View.GONE
+            header.visibility = View.VISIBLE
             status.visibility = View.GONE
+            header.setPadding(dp(7), dp(2), dp(7), dp(2))
         }
 
         val scroll = ScrollView(this).apply {
@@ -317,11 +324,14 @@ class MainActivity : Activity() {
         scroll.addView(content)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
-        actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
-        if (portraitLayout) actions.setPadding(dp(7), 0, dp(7), 0)
-        column.addView(actions)
+        // Keep the established landscape controls at the bottom. In portrait,
+        // Start/Stop live in the top toolbar beside Settings.
+        if (!portraitLayout) {
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
+            actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
+            column.addView(actions)
+        }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
 
         setContentView(root)
