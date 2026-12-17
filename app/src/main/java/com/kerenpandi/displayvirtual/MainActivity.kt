@@ -320,7 +320,7 @@ class MainActivity : Activity() {
             inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(7)
             })
-            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply {
+            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply {
                 topMargin = dp(10)
             })
         } else {
