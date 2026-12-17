@@ -314,10 +314,19 @@ class MainActivity : Activity() {
             onCursorChanged = { showMouseCursor() },
             onNotReady = { toast("Mulai Virtual Display terlebih dahulu") }
         )
-        inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
-        inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = if (portraitLayout) dp(26) else dp(8)
-        })
+        // Portrait laptop layout: keyboard directly below preview, mouse touchpad
+        // at the bottom of the input panel. Keep the original landscape order.
+        if (portraitLayout) {
+            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(7)
+            })
+            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(10)
+            })
+        } else {
+            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
         content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = if (portraitLayout) dp(4) else dp(10)
         })
