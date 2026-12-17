@@ -216,7 +216,7 @@ class MainActivity : Activity() {
         }
 
         val scroll = ScrollView(this).apply {
-            isFillViewport = false
+            isFillViewport = portraitLayout
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
@@ -327,11 +327,21 @@ class MainActivity : Activity() {
             inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
             inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = if (portraitLayout) dp(4) else dp(10)
+        if (!portraitLayout) content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(10)
         })
-        scroll.addView(content)
-        column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (portraitLayout) {
+            // Fill the available lower screen area instead of leaving a large blank
+            // strip after the touchpad. The touchpad itself expands inside inputCard.
+            scroll.addView(content, ScrollView.LayoutParams(-1, -1))
+            content.addView(inputCard, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+                bottomMargin = dp(2)
+            })
+        } else {
+            scroll.addView(content)
+            column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        if (portraitLayout) column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Keep the established landscape controls at the bottom. In portrait,
         // Start/Stop live in the top toolbar beside Settings.
