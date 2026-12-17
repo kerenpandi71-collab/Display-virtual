@@ -72,9 +72,10 @@ class LaptopDeck(
             }
             setOnTouchListener(TouchpadGestures())
         }
-        box.addView(pad, LinearLayout.LayoutParams(-1, dpi(if (portraitLayout) 124 else 100)))
+        box.addView(pad, LinearLayout.LayoutParams(-1, if (portraitLayout) 0 else dpi(100), if (portraitLayout) 1f else 0f))
         // Tap-to-click and two-finger gestures stay active; remove the separate
         // physical left/right click-button strip to free vertical space.
+        if (portraitLayout) box.layoutParams = LinearLayout.LayoutParams(-1, -1)
         return box
     }
 
@@ -261,8 +262,9 @@ class LaptopDeck(
         rows.forEach { row ->
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             row.forEach { key ->
-                val keyHeight = if (portraitLayout) 40 else 37
-                val keyGap = if (portraitLayout) 1 else 2
+                // Larger portrait keycaps improve hit targets and reduce mistypes.
+                val keyHeight = if (portraitLayout) 49 else 37
+                val keyGap = if (portraitLayout) 2 else 2
                 val lp = LinearLayout.LayoutParams(0, dpi(keyHeight), key.weight).apply {
                     setMargins(dpi(keyGap), dpi(2), dpi(keyGap), dpi(2))
                 }
@@ -298,7 +300,7 @@ class LaptopDeck(
             }
             gravity = Gravity.CENTER
             includeFontPadding = false
-            textSize = if (key.label.length > 1) 12f else 17f
+            textSize = if (key.label.length > 1) 13f else if (portraitLayout) 19f else 17f
             typeface = if (key.modifier) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setTextColor(if (active) Color.WHITE else if (key.modifier) Color.rgb(190, 200, 218) else keyText)
             background = if (active) keyBackground(accent, Color.rgb(96, 160, 255))
