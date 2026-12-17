@@ -333,7 +333,7 @@ class MainActivity : Activity() {
         if (portraitLayout) {
             // Fill the available lower screen area instead of leaving a large blank
             // strip after the touchpad. The touchpad itself expands inside inputCard.
-            scroll.addView(content, ScrollView.LayoutParams(-1, -1))
+            scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -1))
             content.addView(inputCard, LinearLayout.LayoutParams(-1, 0, 1f).apply {
                 bottomMargin = dp(2)
             })
