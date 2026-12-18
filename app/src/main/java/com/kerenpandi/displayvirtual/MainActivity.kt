@@ -335,10 +335,15 @@ class MainActivity : Activity() {
         )
 
         if (portraitLayout) {
-            column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
+            // Let the preview consume all remaining vertical space. This pushes the
+            // keyboard down to the bottom edge and removes the unused blank strip.
+            column.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f))
             column.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             // No visible touchpad panel: mouse gestures are handled directly on the preview.
-            column.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            column.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(8)
+                bottomMargin = 0
+            })
             setPreviewInputMode(inputMode)
         } else {
             val scroll = ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS }
