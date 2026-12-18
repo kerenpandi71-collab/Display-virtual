@@ -64,6 +64,13 @@ class MainActivity : Activity() {
     private lateinit var fullscreenBar: LinearLayout
     private lateinit var fullscreenToggle: TextView
     private var assistantSheet: View? = null
+    private lateinit var deckController: LaptopDeck
+    private var inputMode: String
+        get() = uiPrefs.getString("input_mode", "touch") ?: "touch"
+        set(value) { uiPrefs.edit().putString("input_mode", value).apply() }
+    private val customWidth get() = uiPrefs.getInt("custom_width", 720)
+    private val customHeight get() = uiPrefs.getInt("custom_height", 900)
+    private val customDpi get() = uiPrefs.getInt("custom_dpi", 200)
     /** 0 = deck, 1 = fullscreen portrait, 2 = fullscreen landscape */
     private var fullscreenMode = 0
     private var fullscreenBusy = false
@@ -318,7 +325,7 @@ class MainActivity : Activity() {
             (screenH - dp(300)).coerceAtLeast(dp(160))
         }
 
-        val deck = LaptopDeck(
+        deckController = LaptopDeck(
             this, inputBridge, virtualMouse,
             displayScale = { if (mirrorView.width > 0) mirrorSourceWidth.toFloat() / previewFitScaleWidth() else 1f },
             onCursorChanged = { showMouseCursor() },
@@ -329,16 +336,17 @@ class MainActivity : Activity() {
 
         if (portraitLayout) {
             column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
-            column.addView(deck.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            column.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
-            column.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            column.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            // No visible touchpad panel: mouse gestures are handled directly on the preview.
+            column.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            setPreviewInputMode(inputMode)
         } else {
             val scroll = ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS }
             val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             content.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
-            content.addView(deck.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            content.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            content.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+            content.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            content.addView(deckController.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            content.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
             scroll.addView(content)
             column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
@@ -438,12 +446,84 @@ class MainActivity : Activity() {
             applyRootPadding()
             toast(if (keepStatusBar) "Status bar ditampilkan" else "Status bar disembunyikan")
         }
+        item("Mode input: ${if (inputMode == "touch") "Touchscreen" else "Mouse / Touchpad"}",
+            "Pilih sentuh langsung atau gerakan mouse di atas layar") { showInputModePicker() }
+        item("Resolusi & DPI: ${customWidth}×${customHeight} · ${customDpi} DPI",
+            "Atur ukuran desktop virtual dan simpan sebagai konfigurasi") { showCustomDisplayDialog() }
         item("Pengaturan & log", "Izin Shizuku, Accessibility, Log diagnosis") { showSettings() }
         scrim.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
             leftMargin = dp(18); rightMargin = dp(18)
         })
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         assistantSheet = scrim
+    }
+
+    private fun showInputModePicker() {
+        val labels = arrayOf("Touchscreen langsung", "Mouse / touchpad di atas preview")
+        val current = if (inputMode == "touch") 0 else 1
+        android.app.AlertDialog.Builder(this).setTitle("Mode input")
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                inputMode = if (which == 0) "touch" else "mouse"
+                setPreviewInputMode(inputMode)
+                addLog("INPUT_MODE", "Mode input diubah menjadi $inputMode")
+                dialog.dismiss()
+                toast(if (inputMode == "touch") "Mode touchscreen aktif" else "Mode mouse aktif")
+            }.setNegativeButton("Batal", null).show()
+    }
+
+    private fun setPreviewInputMode(mode: String) {
+        if (!::mirrorView.isInitialized || !::deckController.isInitialized) return
+        if (mode == "mouse") {
+            deckController.bindMouseGestures(mirrorView)
+            addLog("INPUT_MODE", "Gesture mouse aktif langsung di atas preview")
+        } else {
+            mirrorView.setOnTouchListener { view, event ->
+                view.parent?.requestDisallowInterceptTouchEvent(true)
+                handlePreviewTouch(event)
+            }
+            addLog("INPUT_MODE", "Input touchscreen langsung aktif")
+        }
+    }
+
+    private fun showCustomDisplayDialog() {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        fun field(label: String, value: Int): android.widget.EditText {
+            form.addView(TextView(this).apply { text = label; setTextColor(LaptopDeck.TEXT); textSize = 12f })
+            return android.widget.EditText(this).apply {
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                setText(value.toString())
+                setTextColor(LaptopDeck.TEXT)
+                setHintTextColor(LaptopDeck.TEXT_DIM)
+                form.addView(this, LinearLayout.LayoutParams(-1, dp(46)))
+            }
+        }
+        val widthField = field("Lebar (px)", customWidth)
+        val heightField = field("Tinggi (px)", customHeight)
+        val dpiField = field("Density (DPI)", customDpi)
+        val dialog = android.app.AlertDialog.Builder(this).setTitle("Resolusi & DPI Virtual")
+            .setView(form).setPositiveButton("Simpan", null).setNegativeButton("Batal", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val w = widthField.text.toString().toIntOrNull()
+                val h = heightField.text.toString().toIntOrNull()
+                val dpi = dpiField.text.toString().toIntOrNull()
+                if (w == null || h == null || dpi == null || w !in 480..2560 ||
+                    h !in 480..2560 || dpi !in 120..480) {
+                    toast("Resolusi 480–2560 px dan DPI 120–480")
+                    return@setOnClickListener
+                }
+                uiPrefs.edit().putInt("custom_width", w).putInt("custom_height", h)
+                    .putInt("custom_dpi", dpi).apply()
+                addLog("DISPLAY_CONFIG", "Konfigurasi disimpan ${w}x${h}/${dpi}; berlaku saat Start berikutnya")
+                dialog.dismiss()
+                toast("Resolusi & DPI disimpan. Mulai ulang Virtual Display untuk menerapkan.")
+            }
+        }
+        dialog.show()
     }
 
     private fun closeAssistant() {
@@ -562,7 +642,9 @@ class MainActivity : Activity() {
             SafetyCleanup.sessionActive = true
             val result = runCatching {
                 addLog("DISPLAY", "Membuat overlay portrait 720x900/200 dengan dukungan system decorations")
-                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x900/200,should_show_system_decorations'")
+                val overlaySpec = "${customWidth}x${customHeight}/${customDpi},should_show_system_decorations"
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '$overlaySpec'")
+                addLog("DISPLAY_CONFIG", "Overlay tersimpan: $overlaySpec")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
                 val allExternal = dm.displays.filter { it.displayId != 0 }
@@ -780,12 +862,12 @@ class MainActivity : Activity() {
         if (mirrorView.width <= 0 || mirrorView.height <= 0) return 1f
         val widthScale = mirrorView.width.toFloat() / mirrorSourceWidth
         val heightScale = mirrorView.height.toFloat() / mirrorSourceHeight
-        return if (cropPreview()) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
+        return if (portraitDeck || cropPreview()) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
     }
 
     /** Square desktop in the portrait deck fills the width (center crop); everything else fits fully. */
     private fun cropPreview(): Boolean =
-        fullscreenMode == 0 && portraitDeck && kotlin.math.abs(mirrorSourceWidth - mirrorSourceHeight) < 8
+        fullscreenMode == 0 && portraitDeck
 
     private fun previewFitScaleWidth(): Float = (mirrorSourceWidth * previewScale()).coerceAtLeast(1f)
 
