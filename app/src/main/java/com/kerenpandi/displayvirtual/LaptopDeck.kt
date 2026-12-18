@@ -24,7 +24,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * "Graphite" laptop deck: control row (Back/Home/Recent/Asisten/Scroll/Keluar),
+ * "Graphite" laptop deck: control row (Back/Home/Recent/Asisten/Scroll 4 arah/Keluar),
  * a precision touchpad with left/right click zones and a full laptop keyboard.
  * Everything is injected through [InputBridge] in real time.
  */
@@ -80,15 +80,17 @@ class LaptopDeck(
         fun add(icon: Int, label: String, danger: Boolean = false, touch: View.OnTouchListener) {
             row.addView(ControlButton(icon, label, danger).apply { setOnTouchListener(touch) },
                 LinearLayout.LayoutParams(0, dpi(if (portraitLayout) 46 else 40), 1f).apply {
-                    setMargins(dpi(3), 0, dpi(3), 0)
+                    setMargins(dpi(2), 0, dpi(2), 0)
                 })
         }
         add(ICON_BACK, "Back", touch = systemKey(KeyEvent.KEYCODE_BACK))
         add(ICON_HOME, "Home", touch = systemKey(KeyEvent.KEYCODE_HOME))
         add(ICON_RECENT, "Recent", touch = systemKey(KeyEvent.KEYCODE_APP_SWITCH))
         add(ICON_ASSIST, "Asisten", touch = tapAction { onAssistant() })
-        add(ICON_SCROLL_L, "Scroll", touch = scrollRepeat(-1f))
-        add(ICON_SCROLL_R, "Scroll", touch = scrollRepeat(1f))
+        add(ICON_SCROLL_L, "Kiri", touch = scrollRepeat(0f, -1f))
+        add(ICON_SCROLL_R, "Kanan", touch = scrollRepeat(0f, 1f))
+        add(ICON_SCROLL_U, "Atas", touch = scrollRepeat(1f, 0f))
+        add(ICON_SCROLL_D, "Bawah", touch = scrollRepeat(-1f, 0f))
         add(ICON_POWER, "Keluar", danger = true, touch = tapAction { onExit() })
         return row
     }
@@ -117,10 +119,10 @@ class LaptopDeck(
         true
     }
 
-    /** Hold to keep scrolling horizontally at the cursor position. */
-    private fun scrollRepeat(direction: Float): View.OnTouchListener {
+    /** Hold to keep scrolling (vertical = up/down wheel, horizontal = left/right) at the cursor. */
+    private fun scrollRepeat(vertical: Float, horizontal: Float): View.OnTouchListener {
         val tick = object : Runnable {
-            override fun run() { mouse.scroll(0f, direction); handler.postDelayed(this, 70) }
+            override fun run() { mouse.scroll(vertical, horizontal); handler.postDelayed(this, 70) }
         }
         return View.OnTouchListener { v, e ->
             v.parent?.requestDisallowInterceptTouchEvent(true)
@@ -128,7 +130,7 @@ class LaptopDeck(
                 MotionEvent.ACTION_DOWN -> {
                     v.isPressed = true
                     v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    if (!bridge.ready) onNotReady() else { mouse.scroll(0f, direction); handler.postDelayed(tick, 320) }
+                    if (!bridge.ready) onNotReady() else { mouse.scroll(vertical, horizontal); handler.postDelayed(tick, 320) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(tick) }
             }
@@ -143,6 +145,8 @@ class LaptopDeck(
     private val ICON_SCROLL_L = 4
     private val ICON_SCROLL_R = 5
     private val ICON_POWER = 6
+    private val ICON_SCROLL_U = 7
+    private val ICON_SCROLL_D = 8
 
     private inner class ControlButton(private val icon: Int, private val label: String, private val danger: Boolean) : View(context) {
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -189,6 +193,13 @@ class LaptopDeck(
                     path.moveTo(cx - s * .4f * d, cy - s * .5f); path.lineTo(cx - s * d, cy); path.lineTo(cx - s * .4f * d, cy + s * .5f)
                     c.drawPath(path, stroke)
                     c.drawCircle(cx + s * .75f * d, cy, dp(1.2f), fill)
+                }
+                ICON_SCROLL_U, ICON_SCROLL_D -> {
+                    val d = if (icon == ICON_SCROLL_U) -1f else 1f
+                    c.drawLine(cx, cy - s * d, cx, cy + s * .4f * d, stroke)
+                    path.moveTo(cx - s * .5f, cy - s * .4f * d); path.lineTo(cx, cy - s * d); path.lineTo(cx + s * .5f, cy - s * .4f * d)
+                    c.drawPath(path, stroke)
+                    c.drawCircle(cx, cy + s * .75f * d, dp(1.2f), fill)
                 }
                 ICON_POWER -> {
                     rect.set(cx - s * .85f, cy - s * .85f, cx + s * .85f, cy + s * .85f)

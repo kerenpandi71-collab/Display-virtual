@@ -66,6 +66,11 @@ class MainActivity : Activity() {
     private var assistantSheet: View? = null
     /** 0 = deck, 1 = fullscreen portrait, 2 = fullscreen landscape */
     private var fullscreenMode = 0
+    private var fullscreenBusy = false
+    private val uiPrefs by lazy { getSharedPreferences("display_options", MODE_PRIVATE) }
+    private var keepStatusBar: Boolean
+        get() = uiPrefs.getBoolean("keep_status_bar", true)
+        set(value) { uiPrefs.edit().putBoolean("keep_status_bar", value).apply() }
     private var portraitDeck = true
     private val deckOrientation get() =
         if (portraitDeck) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -79,7 +84,7 @@ class MainActivity : Activity() {
         Shizuku.UserServiceArgs(ComponentName(this, DisplayMirrorUserService::class.java))
             .processNameSuffix("display-mirror")
             .tag("display-virtual-wms-mirror")
-            .version(3)
+            .version(4)
             .daemon(false)
     }
     private val mirrorServiceConnection = object : ServiceConnection {
@@ -127,6 +132,7 @@ class MainActivity : Activity() {
             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { mirrorController.release() }
         })
         addLog("APP", "Aplikasi dimulai; SDK=" + android.os.Build.VERSION.SDK_INT)
+        if (!SafetyCleanup.sessionActive) SafetyCleanup.resetOverlay(this)?.let { addLog("SAFETY", it) }
         Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         refreshStatus()
@@ -160,7 +166,8 @@ class MainActivity : Activity() {
         status.visibility = View.GONE
         applyRootPadding()
         val ok = service.showHost(root, if (fullscreenMode == 2) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else if (fullscreenMode == 1) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else deckOrientation)
+            else if (fullscreenMode == 1) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else deckOrientation,
+            keepStatusBar)
         if (!ok) {
             settingsButton.visibility = View.VISIBLE
             header.visibility = View.VISIBLE
@@ -170,7 +177,8 @@ class MainActivity : Activity() {
             return false
         }
         uiHosted = true
-        addLog("HOST", "UI dipindah ke accessibility overlay; Overlay #1 tertutup")
+        applyRootPadding()
+        addLog("HOST", "UI dipindah ke accessibility overlay; Overlay #1 tertutup; statusBar=$keepStatusBar")
         return true
     }
 
@@ -188,8 +196,10 @@ class MainActivity : Activity() {
     }
 
     private fun applyRootPadding() {
-        if (fullscreenMode != 0) root.setPadding(0, 0, 0, 0)
-        else root.setPadding(0, systemBarHeight("status_bar_height"), 0, systemBarHeight("navigation_bar_height"))
+        // When the phone status bar is kept, the overlay window already starts below it.
+        val top = if (uiHosted && keepStatusBar || fullscreenMode != 0) 0 else systemBarHeight("status_bar_height")
+        val bottom = if (fullscreenMode != 0) 0 else systemBarHeight("navigation_bar_height")
+        root.setPadding(0, top, 0, bottom)
     }
 
     private fun systemBarHeight(name: String): Int {
@@ -420,6 +430,13 @@ class MainActivity : Activity() {
         }
         item("Layar penuh · Portrait", "Desktop memenuhi layar tegak, sentuh langsung") { setFullscreen(1) }
         item("Layar penuh · Landscape", "Desktop memenuhi layar mendatar, cocok untuk game") { setFullscreen(2) }
+        item(if (keepStatusBar) "Status bar Android: Tampil ✓" else "Status bar Android: Disembunyikan",
+            "Jam, baterai & notifikasi HP tetap terlihat di atas desktop") {
+            keepStatusBar = !keepStatusBar
+            DisplayAccessibilityService.instance?.setHostStatusBar(keepStatusBar)
+            applyRootPadding()
+            toast(if (keepStatusBar) "Status bar ditampilkan" else "Status bar disembunyikan")
+        }
         item("Pengaturan & log", "Izin Shizuku, Accessibility, Log diagnosis") { showSettings() }
         scrim.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
             leftMargin = dp(18); rightMargin = dp(18)
@@ -454,11 +471,18 @@ class MainActivity : Activity() {
             2 -> "wm size ${targetLong}x$targetShort -d $id"
             else -> "wm size reset -d $id"
         }
+        if (fullscreenBusy) return
+        fullscreenBusy = true
+        // Detach the mirror first: resizing a display while its mirror layer is attached
+        // can crash SurfaceFlinger on some ROMs (looks like a soft reboot).
+        virtualMouse.releaseAll()
+        mirrorController.release()
         Thread {
             val result = if (id >= 0) runCatching { ShizukuShell.run(command) } else Result.success("")
             result.onFailure { addLog("FULLSCREEN_ERROR", it.message ?: "wm size gagal") }
-            Thread.sleep(300)
+            Thread.sleep(350)
             runOnUiThread {
+                fullscreenBusy = false
                 addLog("FULLSCREEN", "mode=$mode cmd=$command")
                 applyFullscreenLayout(mode)
             }
@@ -531,6 +555,10 @@ class MainActivity : Activity() {
         if (!ShizukuShell.granted()) { Shizuku.requestPermission(requestCode); return }
         bindMirrorUserService()
         Thread {
+            // Lets the app remove a leftover overlay display by itself after a crash/reboot.
+            runCatching { ShizukuShell.run("pm grant $packageName android.permission.WRITE_SECURE_SETTINGS") }
+                .onFailure { addLog("SAFETY", "Grant WRITE_SECURE_SETTINGS gagal: " + it.message) }
+            SafetyCleanup.sessionActive = true
             val result = runCatching {
                 addLog("DISPLAY", "Membuat overlay 720x720/200 dengan dukungan status bar/system decorations")
                 val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x720/200,should_show_system_decorations'")
@@ -564,14 +592,25 @@ class MainActivity : Activity() {
     private fun stopDisplay() {
         addLog("DISPLAY", "Stop diminta; izin=" + ShizukuShell.granted())
         if (!ShizukuShell.granted()) { showSettings(); return }
+        // Safe shutdown order (prevents SystemUI/SurfaceFlinger crashes):
+        // 1) detach mirror + input, 2) close apps on the overlay display,
+        // 3) reset its size, 4) only then remove the display.
+        virtualMouse.releaseAll()
+        mirrorController.release()
+        val service = mirrorUserService
         Thread {
             val oldId = displayId
             val result = runCatching {
+                if (oldId >= 0 && service != null && service.isBinderAlive) {
+                    addLog("SAFETY", clearDisplayTasks(service, oldId))
+                    Thread.sleep(400)
+                }
                 if (oldId >= 0) runCatching { ShizukuShell.run("wm size reset -d $oldId") }
                 val output = ShizukuShell.run("settings put global overlay_display_devices null")
                 addLog("SHELL", "Reset overlay_display_devices selesai; output=" + output.ifBlank { "(kosong)" })
                 Thread.sleep(450)
                 displayId = -1
+                SafetyCleanup.sessionActive = false
             }
             runOnUiThread {
                 result.onSuccess {
@@ -637,6 +676,25 @@ class MainActivity : Activity() {
                 reply.recycle()
             }
         }.onFailure { addLog("IME_POLICY_ERROR", android.util.Log.getStackTraceString(it)) }
+    }
+
+    private fun clearDisplayTasks(service: IBinder, id: Int): String {
+        val data = android.os.Parcel.obtain()
+        val reply = android.os.Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(InputBridge.DESCRIPTOR)
+            data.writeInt(id)
+            service.transact(5, data, reply, 0)
+            reply.readException()
+            val removed = reply.readInt()
+            val err = reply.readString().orEmpty()
+            if (removed >= 0) "Menutup $removed task di display=$id sebelum display dihapus"
+            else "Gagal menutup task display=$id: " + err.take(600)
+        } catch (t: Throwable) {
+            "Gagal menutup task display=$id: " + t.message
+        } finally {
+            data.recycle(); reply.recycle()
+        }
     }
 
     private fun bindMirrorUserService() {

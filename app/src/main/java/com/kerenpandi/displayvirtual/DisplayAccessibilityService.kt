@@ -51,7 +51,49 @@ class DisplayAccessibilityService : AccessibilityService() {
             .onFailure { log("ACCESSIBILITY_HOST_ERROR", android.util.Log.getStackTraceString(it)) }
     }
 
-    fun showHost(view: View, orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED): Boolean {
+    /** Keep (true) or cover (false) the phone's own status bar above the hosted UI. */
+    fun setHostStatusBar(keep: Boolean) {
+        val view = hostView ?: return
+        val params = hostParams ?: return
+        applyStatusBarMode(params, keep)
+        runCatching { windowManager?.updateViewLayout(view, params) }
+            .onFailure { log("ACCESSIBILITY_HOST_ERROR", android.util.Log.getStackTraceString(it)) }
+    }
+
+    private fun applyStatusBarMode(params: WindowManager.LayoutParams, keep: Boolean) {
+        val base = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (keep && Build.VERSION.SDK_INT >= 30) {
+            // The window frame stops below the phone's status bar: clock, battery and
+            // notification icons stay visible and the status bar stays touchable.
+            params.flags = base
+            params.fitInsetsTypes = android.view.WindowInsets.Type.statusBars()
+            params.setFitInsetsIgnoringVisibility(true)
+            params.y = 0
+            params.height = WindowManager.LayoutParams.MATCH_PARENT
+        } else if (keep) {
+            val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+            val top = if (id > 0) resources.getDimensionPixelSize(id) else 0
+            params.flags = base or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            params.y = top
+            params.height = resources.displayMetrics.heightPixels - top
+        } else {
+            params.flags = base or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+            params.y = 0
+            params.height = WindowManager.LayoutParams.MATCH_PARENT
+            if (Build.VERSION.SDK_INT >= 30) {
+                params.fitInsetsTypes = 0
+                params.setFitInsetsIgnoringVisibility(true)
+            }
+        }
+    }
+
+    fun showHost(
+        view: View,
+        orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+        keepStatusBar: Boolean = true
+    ): Boolean {
         val wm = windowManager ?: return false
         removeMask()
         val params = WindowManager.LayoutParams(
@@ -89,6 +131,7 @@ class DisplayAccessibilityService : AccessibilityService() {
                 }
             }
         }
+        applyStatusBarMode(params, keepStatusBar)
         return try {
             if (view.parent == null) wm.addView(view, params) else wm.updateViewLayout(view, params)
             hostView = view
@@ -115,6 +158,9 @@ class DisplayAccessibilityService : AccessibilityService() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         instance = this
         log("ACCESSIBILITY", "Service terhubung; full-screen non-touchable overlay siap.")
+        // After a crash / soft reboot no session is running: remove the leftover overlay display
+        // so Android doesn't recreate it on every boot (that caused repeated SystemUI crashes).
+        if (!SafetyCleanup.sessionActive) SafetyCleanup.resetOverlay(this)?.let { log("SAFETY", it) }
         scanOverlayWindow()
     }
 
@@ -327,5 +373,31 @@ class DisplayAccessibilityService : AccessibilityService() {
             super.onDraw(canvas)
             if (!maskBounds.isEmpty) canvas.drawRect(maskBounds, paint)
         }
+    }
+}
+
+/** Crash-loop protection: clears a leftover overlay display without needing Shizuku. */
+object SafetyCleanup {
+    @Volatile var sessionActive = false
+
+    /** Returns a log message when something was reset, null otherwise. */
+    fun resetOverlay(context: android.content.Context): String? {
+        val resolver = context.contentResolver
+        val current = runCatching { android.provider.Settings.Global.getString(resolver, "overlay_display_devices") }.getOrNull()
+        if (current.isNullOrBlank() || current == "null") return null
+        val granted = context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return "Overlay display tertinggal ($current) tetapi WRITE_SECURE_SETTINGS belum diberikan."
+        return runCatching {
+            android.provider.Settings.Global.putString(resolver, "overlay_display_devices", null)
+            "Overlay display tertinggal ($current) dihapus otomatis setelah crash/reboot."
+        }.getOrElse { "Gagal menghapus overlay tertinggal: ${it.message}" }
+    }
+}
+
+class BootCleanupReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+        SafetyCleanup.sessionActive = false
+        SafetyCleanup.resetOverlay(context)?.let { android.util.Log.i("DisplayVirtual", it) }
     }
 }

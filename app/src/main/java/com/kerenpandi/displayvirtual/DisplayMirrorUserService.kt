@@ -16,6 +16,7 @@ class DisplayMirrorUserService : Binder() {
         private const val TRANSACTION_INJECT_TOUCH = 2
         private const val TRANSACTION_INJECT_EVENT = 3
         private const val TRANSACTION_SET_DISPLAY_IME_POLICY = 4
+        private const val TRANSACTION_CLEAR_DISPLAY_TASKS = 5
         private const val TRANSACTION_DESTROY = 16777115
     }
 
@@ -43,6 +44,15 @@ class DisplayMirrorUserService : Binder() {
             }.onFailure { android.util.Log.w("DisplayVirtual", "inject failed", it) }
             return true
         }
+        if (code == TRANSACTION_CLEAR_DISPLAY_TASKS) {
+            data.enforceInterface(DESCRIPTOR)
+            val removed = runCatching { clearDisplayTasks(data.readInt()) }
+                .onFailure { android.util.Log.w("DisplayVirtual", "clear tasks failed", it) }
+            reply?.writeNoException()
+            reply?.writeInt(removed.getOrDefault(-1))
+            reply?.writeString(removed.exceptionOrNull()?.let { android.util.Log.getStackTraceString(it.cause ?: it) } ?: "")
+            return true
+        }
         if (code == TRANSACTION_SET_DISPLAY_IME_POLICY) {
             data.enforceInterface(DESCRIPTOR)
             try {
@@ -67,6 +77,12 @@ class DisplayMirrorUserService : Binder() {
                 reply?.writeNoException()
                 reply?.writeInt(1)
                 reply?.writeTypedObject(surface, 0)
+                // The app now holds its own handle; drop ours later so mirror layers
+                // don't pile up in SurfaceFlinger every time the preview is re-attached.
+                Thread {
+                    try { Thread.sleep(3000) } catch (_: InterruptedException) {}
+                    runCatching { surface.javaClass.getMethod("release").invoke(surface) }
+                }.start()
             } else {
                 val displayId = data.readInt()
                 val downTime = data.readLong()
@@ -150,6 +166,37 @@ class DisplayMirrorUserService : Binder() {
         } finally {
             if (event is android.view.MotionEvent) event.recycle()
         }
+    }
+
+    /**
+     * Removes every app task on the overlay display BEFORE the display is resized or removed.
+     * Leaving tasks there makes WindowManager move them while SystemUI's window-decoration code
+     * still points at the vanished display (NullPointerException in wmshell -> SystemUI crash /
+     * soft reboot loops).
+     */
+    private fun clearDisplayTasks(displayId: Int): Int {
+        val atm = Class.forName("android.app.ActivityTaskManager").getDeclaredMethod("getService")
+            .apply { isAccessible = true }.invoke(null) ?: error("IActivityTaskManager null")
+        val api = Class.forName("android.app.IActivityTaskManager")
+        val list = runCatching {
+            api.getDeclaredMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType).invoke(atm, displayId)
+        }.recoverCatching {
+            api.getDeclaredMethod("getAllStackInfosOnDisplay", Int::class.javaPrimitiveType).invoke(atm, displayId)
+        }.getOrThrow() as? List<*> ?: return 0
+        val removeTask = api.getDeclaredMethod("removeTask", Int::class.javaPrimitiveType)
+        var removed = 0
+        for (info in list) {
+            if (info == null) continue
+            val ids = ArrayList<Int>()
+            runCatching { (info.javaClass.getField("childTaskIds").get(info) as? IntArray)?.forEach { ids += it } }
+            runCatching { ids += info.javaClass.getField("taskId").getInt(info) }
+            runCatching { (info.javaClass.getField("taskIds").get(info) as? IntArray)?.forEach { ids += it } }
+            for (id in ids.distinct()) {
+                if (runCatching { removeTask.invoke(atm, id) as? Boolean }.getOrNull() == true) removed++
+            }
+        }
+        android.util.Log.i("DisplayVirtual", "clearDisplayTasks display=$displayId removed=$removed")
+        return removed
     }
 
     private fun setDisplayImePolicy(displayId: Int, policy: Int) {
