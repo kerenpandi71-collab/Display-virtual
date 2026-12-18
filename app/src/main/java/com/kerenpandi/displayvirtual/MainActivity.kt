@@ -41,8 +41,8 @@ class MainActivity : Activity() {
     private val touchInputExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var previewDownX = 0f
     private var previewDownY = 0f
-    private var mirrorSourceWidth = 1080
-    private var mirrorSourceHeight = 1080
+    private var mirrorSourceWidth = 720
+    private var mirrorSourceHeight = 900
     private var pointerX = 0f
     private var pointerY = 0f
     private var pointerVisible = false
@@ -311,8 +311,9 @@ class MainActivity : Activity() {
         val screenH = resources.displayMetrics.heightPixels
         val screenW = resources.displayMetrics.widthPixels
         val previewHeight = if (portraitLayout) {
-            // status + nav + control row + keyboard + minimum touchpad + gaps
-            (screenH - dp(24 + 48 + 58 + 292 + 140 + 16)).coerceIn(dp(200), screenW)
+            // Reserve a reliable keyboard and touchpad area, then give the preview
+            // the remaining height. Keep all dimensions in pixels after dp conversion.
+            (screenH - dp(24 + 48 + 58 + 240 + 100 + 20)).coerceIn(dp(240), screenW)
         } else {
             (screenH - dp(300)).coerceAtLeast(dp(160))
         }
@@ -560,8 +561,8 @@ class MainActivity : Activity() {
                 .onFailure { addLog("SAFETY", "Grant WRITE_SECURE_SETTINGS gagal: " + it.message) }
             SafetyCleanup.sessionActive = true
             val result = runCatching {
-                addLog("DISPLAY", "Membuat overlay 720x720/200 dengan dukungan status bar/system decorations")
-                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x720/200,should_show_system_decorations'")
+                addLog("DISPLAY", "Membuat overlay portrait 720x900/200 dengan dukungan system decorations")
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x900/200,should_show_system_decorations'")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
                 val allExternal = dm.displays.filter { it.displayId != 0 }
