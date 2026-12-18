@@ -213,6 +213,11 @@ class LaptopDeck(
 
     // ------------------------------------------------------------------ touchpad
 
+    /** Attach mouse gestures directly to the mirrored desktop surface. */
+    fun bindMouseGestures(surface: View) {
+        surface.setOnTouchListener(TouchpadGestures())
+    }
+
     fun buildTouchpad(): View {
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
