@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var header: LinearLayout
     private lateinit var column: LinearLayout
     private lateinit var previewFrame: FrameLayout
+    private var menuPreviewHeightPx = 0
     private var previewHome: ViewGroup? = null
     private var previewHomeIndex = 0
     private var previewHomeParams: ViewGroup.LayoutParams? = null
@@ -184,8 +185,14 @@ class MainActivity : Activity() {
             return false
         }
         uiHosted = true
+        if (portraitDeck) {
+            // Only after Start succeeds: expand preview into free height so toolbar controls
+            // and keyboard sit lower. The pre-start menu remains at its fixed dimensions.
+            previewFrame.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            column.requestLayout()
+        }
         applyRootPadding()
-        addLog("HOST", "UI dipindah ke accessibility overlay; Overlay #1 tertutup; statusBar=$keepStatusBar")
+        addLog("HOST", "UI aktif dipindah ke accessibility overlay; layout desktop diperluas; statusBar=$keepStatusBar")
         return true
     }
 
@@ -195,6 +202,10 @@ class MainActivity : Activity() {
         (root.parent as? android.view.ViewGroup)?.removeView(root)
         root.setPadding(0, 0, 0, 0)
         uiHosted = false
+        if (portraitDeck) {
+            previewFrame.layoutParams = LinearLayout.LayoutParams(-1, menuPreviewHeightPx)
+            column.requestLayout()
+        }
         settingsButton.visibility = View.VISIBLE
         header.visibility = View.VISIBLE
         if (!portraitDeck) status.visibility = View.VISIBLE
@@ -318,12 +329,12 @@ class MainActivity : Activity() {
         val screenH = resources.displayMetrics.heightPixels
         val screenW = resources.displayMetrics.widthPixels
         val previewHeight = if (portraitLayout) {
-            // Reserve a reliable keyboard and touchpad area, then give the preview
-            // the remaining height. Keep all dimensions in pixels after dp conversion.
+            // Fixed preview size for the pre-start menu. Active display expands it later.
             (screenH - dp(24 + 48 + 58 + 240 + 20)).coerceIn(dp(240), screenW)
         } else {
             (screenH - dp(300)).coerceAtLeast(dp(160))
         }
+        menuPreviewHeightPx = previewHeight
 
         deckController = LaptopDeck(
             this, inputBridge, virtualMouse,
@@ -335,9 +346,8 @@ class MainActivity : Activity() {
         )
 
         if (portraitLayout) {
-            // Let the preview consume all remaining vertical space. This pushes the
-            // keyboard down to the bottom edge and removes the unused blank strip.
-            column.addView(previewFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+            // Pre-start menu keeps its original fixed preview height.
+            column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
             column.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             // No visible touchpad panel: mouse gestures are handled directly on the preview.
             column.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
