@@ -31,6 +31,9 @@ class DisplayAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pendingMaskRemoval: Runnable? = null
     private var hostView: View? = null
+    private var hostParams: WindowManager.LayoutParams? = null
+    private val pendingLog = StringBuilder()
+    private val flushLog = Runnable { persistLog() }
 
     companion object {
         @Volatile var instance: DisplayAccessibilityService? = null
@@ -38,7 +41,17 @@ class DisplayAccessibilityService : AccessibilityService() {
     }
 
     /** Menampilkan UI aplikasi di atas jendela "Overlay #1" (touchable, layout tetap). */
-    fun showHost(view: View): Boolean {
+    /** Lock the host overlay orientation (used by the fullscreen landscape/portrait modes). */
+    fun setHostOrientation(orientation: Int) {
+        val view = hostView ?: return
+        val params = hostParams ?: return
+        if (params.screenOrientation == orientation) return
+        params.screenOrientation = orientation
+        runCatching { windowManager?.updateViewLayout(view, params) }
+            .onFailure { log("ACCESSIBILITY_HOST_ERROR", android.util.Log.getStackTraceString(it)) }
+    }
+
+    fun showHost(view: View, orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED): Boolean {
         val wm = windowManager ?: return false
         removeMask()
         val params = WindowManager.LayoutParams(
@@ -52,6 +65,7 @@ class DisplayAccessibilityService : AccessibilityService() {
             PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
+            screenOrientation = orientation
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -60,10 +74,25 @@ class DisplayAccessibilityService : AccessibilityService() {
                 fitInsetsTypes = 0
                 setFitInsetsIgnoringVisibility(true)
             }
+            // Ask the phone panel for its highest refresh rate (90/120 Hz) while the
+            // desktop is shown, so cursor + mirrored frames are presented smoothly.
+            if (Build.VERSION.SDK_INT >= 23) runCatching {
+                @Suppress("DEPRECATION")
+                val display = wm.defaultDisplay
+                val current = display.mode
+                val best = display.supportedModes
+                    .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+                    .maxByOrNull { it.refreshRate }
+                if (best != null) {
+                    preferredDisplayModeId = best.modeId
+                    preferredRefreshRate = best.refreshRate
+                }
+            }
         }
         return try {
             if (view.parent == null) wm.addView(view, params) else wm.updateViewLayout(view, params)
             hostView = view
+            hostParams = params
             log("ACCESSIBILITY_HOST", "UI aplikasi di-host di accessibility overlay; Overlay #1 tertutup.")
             true
         } catch (t: Throwable) {
@@ -76,6 +105,7 @@ class DisplayAccessibilityService : AccessibilityService() {
         if (hostView !== view) return
         runCatching { windowManager?.removeViewImmediate(view) }
         hostView = null
+        hostParams = null
         log("ACCESSIBILITY_HOST", "UI aplikasi dilepas dari accessibility overlay.")
         scanOverlayWindow()
     }
@@ -238,12 +268,21 @@ class DisplayAccessibilityService : AccessibilityService() {
         log("ACCESSIBILITY_MASK", "Full-screen accessibility overlay dilepas.")
     }
 
+    /** Logging is buffered in memory and persisted at most every 1.5 s (no disk I/O per event). */
     private fun log(tag: String, message: String) {
         val line = "[${System.currentTimeMillis()}] $tag: $message"
         android.util.Log.i("DisplayVirtual", line)
+        synchronized(pendingLog) { pendingLog.append(line).append('\n') }
+        handler.removeCallbacks(flushLog)
+        handler.postDelayed(flushLog, 1500L)
+    }
+
+    private fun persistLog() {
+        val chunk = synchronized(pendingLog) { pendingLog.toString().also { pendingLog.setLength(0) } }
+        if (chunk.isEmpty()) return
         val prefs = getSharedPreferences("diagnostics", MODE_PRIVATE)
         val old = prefs.getString("service_log", "").orEmpty()
-        prefs.edit().putString("service_log", (old + line + "\n").takeLast(18000)).apply()
+        prefs.edit().putString("service_log", (old + chunk).takeLast(18000)).apply()
     }
 
     override fun onInterrupt() {
@@ -252,6 +291,8 @@ class DisplayAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(flushLog)
+        persistLog()
         instance = null
         hostView?.let { runCatching { windowManager?.removeViewImmediate(it) } }
         hostView = null

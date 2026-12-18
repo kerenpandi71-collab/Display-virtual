@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ComponentName
 import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.IBinder
 import android.hardware.display.DisplayManager
@@ -21,6 +22,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.SurfaceView
+import android.view.ViewGroup
 import android.widget.*
 import rikka.shizuku.Shizuku
 
@@ -53,6 +55,22 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var settingsButton: View
     private var uiHosted = false
+    private lateinit var header: LinearLayout
+    private lateinit var column: LinearLayout
+    private lateinit var previewFrame: FrameLayout
+    private var previewHome: ViewGroup? = null
+    private var previewHomeIndex = 0
+    private var previewHomeParams: ViewGroup.LayoutParams? = null
+    private lateinit var fullscreenBar: LinearLayout
+    private lateinit var fullscreenToggle: TextView
+    private var assistantSheet: View? = null
+    /** 0 = deck, 1 = fullscreen portrait, 2 = fullscreen landscape */
+    private var fullscreenMode = 0
+    private var portraitDeck = true
+    private val deckOrientation get() =
+        if (portraitDeck) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val hideFullscreenBar = Runnable { if (::fullscreenBar.isInitialized) fullscreenBar.visibility = View.GONE }
     private val dm by lazy { getSystemService(DISPLAY_SERVICE) as DisplayManager }
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { runOnUiThread { addLog("SHIZUKU", "Binder tersambung"); refreshStatus() } }
     private val binderDeadListener = Shizuku.OnBinderDeadListener { runOnUiThread { mirrorUserService = null; addLog("SHIZUKU", "Binder terputus"); refreshStatus() } }
@@ -85,8 +103,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(15, 20, 30)
-        window.navigationBarColor = Color.rgb(15, 20, 30)
+        window.statusBarColor = LaptopDeck.BG
+        window.navigationBarColor = LaptopDeck.BG
+        portraitDeck = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
         // Dock lama sudah dihapus; kosongkan agar mask tidak salah membaca area dock.
         getSharedPreferences("display_ui", MODE_PRIVATE).edit().clear().apply()
         buildUi()
@@ -98,7 +117,12 @@ class MainActivity : Activity() {
             }
             override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {
                 val id = pendingMirrorDisplayId
-                if (id >= 0 && !mirrorController.isAttached()) attachPendingMirror(id)
+                if (id < 0) return
+                // Resized/rotated preview: re-fit the existing mirror instead of rebuilding it.
+                if (mirrorController.isAttached()) {
+                    mirrorController.relayout(mirrorView, mirrorSourceWidth, mirrorSourceHeight, cropPreview())
+                    if (pointerVisible) showMouseCursor()
+                } else attachPendingMirror(id)
             }
             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) { mirrorController.release() }
         })
@@ -132,10 +156,14 @@ class MainActivity : Activity() {
         setContentView(View(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) })
         // Settings is available only in the pre-start control screen, never over the desktop keyboard.
         settingsButton.visibility = View.GONE
-        root.setPadding(0, systemBarHeight("status_bar_height"), 0, systemBarHeight("navigation_bar_height"))
-        val ok = service.showHost(root)
+        header.visibility = View.GONE
+        status.visibility = View.GONE
+        applyRootPadding()
+        val ok = service.showHost(root, if (fullscreenMode == 2) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else if (fullscreenMode == 1) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else deckOrientation)
         if (!ok) {
             settingsButton.visibility = View.VISIBLE
+            header.visibility = View.VISIBLE
             root.setPadding(0, 0, 0, 0)
             setContentView(root)
             addLog("HOST_ERROR", "Gagal memindahkan UI ke accessibility overlay")
@@ -153,8 +181,15 @@ class MainActivity : Activity() {
         root.setPadding(0, 0, 0, 0)
         uiHosted = false
         settingsButton.visibility = View.VISIBLE
+        header.visibility = View.VISIBLE
+        if (!portraitDeck) status.visibility = View.VISIBLE
         if (!isFinishing && !isDestroyed) setContentView(root)
         addLog("HOST", "UI dikembalikan ke activity")
+    }
+
+    private fun applyRootPadding() {
+        if (fullscreenMode != 0) root.setPadding(0, 0, 0, 0)
+        else root.setPadding(0, systemBarHeight("status_bar_height"), 0, systemBarHeight("navigation_bar_height"))
     }
 
     private fun systemBarHeight(name: String): Int {
@@ -175,64 +210,46 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(15, 20, 30)) }
+        root = FrameLayout(this).apply { setBackgroundColor(LaptopDeck.BG) }
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
 
-        val portraitLayout = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
-        val column = LinearLayout(this).apply {
+        val portraitLayout = portraitDeck
+        column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (portraitLayout) setPadding(0, 0, 0, dp(4))
-            else setPadding(dp(12), dp(10), dp(12), dp(10))
+            if (portraitLayout) setPadding(dp(8), dp(4), dp(8), dp(6))
+            else setPadding(dp(12), dp(8), dp(12), dp(8))
         }
-        val header = LinearLayout(this).apply {
+        header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
         }
         settingsButton = TextView(this).apply {
-            text = "⚙"; textSize = 21f; gravity = Gravity.CENTER
+            text = "⚙"; textSize = 20f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(48, 92, 160))
+            background = rounded(LaptopDeck.PANEL, 12, LaptopDeck.STROKE)
             contentDescription = "Pengaturan"
             setOnClickListener { showSettings() }
         }
-        if (portraitLayout) {
-            header.addView(action("MULAI DISPLAY") { startDisplay() },
-                LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(5) })
-            header.addView(action("STOP") { stopDisplay() },
-                LinearLayout.LayoutParams(dp(76), dp(42)).apply { marginEnd = dp(7) })
-        }
-        header.addView(settingsButton, LinearLayout.LayoutParams(dp(42), dp(42)))
+        header.addView(action("MULAI DISPLAY", primary = true) { startDisplay() },
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+        header.addView(action("STOP") { stopDisplay() },
+            LinearLayout.LayoutParams(dp(84), dp(44)).apply { marginEnd = dp(6) })
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(44), dp(44)))
         column.addView(header)
         status = TextView(this).apply {
-            textSize = 11f; setTextColor(Color.rgb(160, 180, 205))
-            setPadding(0, dp(4), 0, dp(8))
+            textSize = 11f; setTextColor(LaptopDeck.TEXT_DIM)
+            setPadding(dp(2), 0, 0, dp(6))
         }
         column.addView(status)
-        if (portraitLayout) {
-            header.visibility = View.VISIBLE
-            status.visibility = View.GONE
-            header.setPadding(dp(7), dp(2), dp(7), dp(2))
-        }
+        if (portraitLayout) status.visibility = View.GONE
 
-        val scroll = ScrollView(this).apply {
-            isFillViewport = portraitLayout
-            clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        previewFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(5, 8, 14))
+            background = rounded(Color.rgb(5, 8, 14), 22, LaptopDeck.STROKE)
+            clipToOutline = true
         }
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val screenCard = panel().apply {
-            if (portraitLayout) {
-                setPadding(0, 0, 0, 0)
-                setBackgroundColor(Color.BLACK)
-            }
-        }
-        if (!portraitLayout) screenCard.addView(TextView(this).apply {
-            text = "VIRTUAL DISPLAY  •  PREVIEW  •  1080 × 1080"
-            setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-        })
-        val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.rgb(5, 8, 14)) }
         mirrorView = SurfaceView(this)
         preview = TextView(this).apply {
             text = ""
@@ -243,6 +260,8 @@ class MainActivity : Activity() {
         }
         previewFrame.addView(mirrorView, FrameLayout.LayoutParams(-1, -1))
         previewFrame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        // Small cursor view moved with translationX/Y: a GPU property change per frame,
+        // no full-screen redraw, so the pointer stays smooth even at 120 Hz.
         pointerOverlay = object : View(this) {
             private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
@@ -262,10 +281,8 @@ class MainActivity : Activity() {
                 close()
             }
             override fun onDraw(canvas: Canvas) {
-                super.onDraw(canvas)
-                if (!pointerVisible) return
                 canvas.save()
-                canvas.translate(pointerX, pointerY)
+                canvas.translate(dp(1).toFloat(), dp(1).toFloat())
                 canvas.scale(0.85f, 0.85f)
                 canvas.drawPath(arrow, outline)
                 canvas.drawPath(arrow, fill)
@@ -276,84 +293,215 @@ class MainActivity : Activity() {
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             visibility = View.GONE
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
         }
-        previewFrame.addView(pointerOverlay, FrameLayout.LayoutParams(-1, -1))
+        previewFrame.addView(pointerOverlay, FrameLayout.LayoutParams(dp(22), dp(30)))
         mirrorView.setOnTouchListener { view, event -> view.parent?.requestDisallowInterceptTouchEvent(true); handlePreviewTouch(event) }
-        // Reserve enough vertical space for the complete laptop keyboard and fixed
-        // Start/Stop controls on short portrait screens.
-        val previewHeight = if (portraitLayout) {
-            minOf(dp(370), (resources.displayMetrics.heightPixels - dp(455)).coerceAtLeast(dp(285)))
-        } else {
-            minOf(
-                resources.displayMetrics.widthPixels - dp(52),
-                (resources.displayMetrics.heightPixels - dp(690)).coerceAtLeast(dp(160))
-            ).coerceAtLeast(dp(160))
-        }
-        screenCard.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight).apply {
-            if (!portraitLayout) topMargin = dp(9)
-        })
-        content.addView(screenCard, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = if (portraitLayout) dp(5) else dp(9)
-        })
 
-        val inputCard = panel().apply {
-            if (portraitLayout) {
-                setPadding(dp(7), dp(5), dp(7), dp(4))
-                setBackgroundColor(Color.rgb(16, 20, 28))
-            }
+        val screenH = resources.displayMetrics.heightPixels
+        val screenW = resources.displayMetrics.widthPixels
+        val previewHeight = if (portraitLayout) {
+            // status + nav + control row + keyboard + minimum touchpad + gaps
+            (screenH - dp(24 + 48 + 58 + 292 + 140 + 16)).coerceIn(dp(200), screenW)
+        } else {
+            (screenH - dp(300)).coerceAtLeast(dp(160))
         }
-        if (!portraitLayout) inputCard.addView(TextView(this).apply {
-            text = "LAPTOP INPUT  •  TOUCHPAD + KEYBOARD"
-            setTextColor(Color.rgb(160, 195, 255)); textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-        })
 
         val deck = LaptopDeck(
             this, inputBridge, virtualMouse,
             displayScale = { if (mirrorView.width > 0) mirrorSourceWidth.toFloat() / previewFitScaleWidth() else 1f },
             onCursorChanged = { showMouseCursor() },
-            onNotReady = { toast("Mulai Virtual Display terlebih dahulu") }
+            onNotReady = { toast("Mulai Virtual Display terlebih dahulu") },
+            onAssistant = { showAssistant() },
+            onExit = { stopDisplay() }
         )
-        // Portrait laptop layout: touchpad directly below preview, keyboard at the bottom.
-        // Landscape keeps its existing order and sizing.
+
         if (portraitLayout) {
-            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                topMargin = dp(7)
-            })
-            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = dp(10)
-            })
+            column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
+            column.addView(deck.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            column.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) })
+            column.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         } else {
-            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
-            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        }
-        if (!portraitLayout) content.addView(inputCard, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(10)
-        })
-        if (portraitLayout) {
-            // Fill the available lower screen area instead of leaving a large blank
-            // strip after the touchpad. The touchpad itself expands inside inputCard.
-            scroll.addView(content, android.view.ViewGroup.LayoutParams(-1, -1))
-            content.addView(inputCard, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                bottomMargin = dp(2)
-            })
-        } else {
+            val scroll = ScrollView(this).apply { overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS }
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            content.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
+            content.addView(deck.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            content.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            content.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
             scroll.addView(content)
             column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        if (portraitLayout) column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        // Keep the established landscape controls at the bottom. In portrait,
-        // Start/Stop live in the top toolbar beside Settings.
-        if (!portraitLayout) {
-            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            actions.addView(action("MULAI DISPLAY") { startDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(5) })
-            actions.addView(action("STOP") { stopDisplay() }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(5) })
-            column.addView(actions)
-        }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
-
+        buildFullscreenControls()
         setContentView(root)
+    }
+
+    private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null) = android.graphics.drawable.GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(radiusDp).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    // ------------------------------------------------------------ fullscreen + assistant
+
+    private fun buildFullscreenControls() {
+        fullscreenToggle = TextView(this).apply {
+            text = "⋯"; textSize = 20f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.argb(150, 20, 24, 36), 20)
+            alpha = 0.75f
+            visibility = View.GONE
+            contentDescription = "Kontrol layar penuh"
+            setOnClickListener {
+                fullscreenBar.visibility = if (fullscreenBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                uiHandler.removeCallbacks(hideFullscreenBar)
+                uiHandler.postDelayed(hideFullscreenBar, 5000)
+            }
+        }
+        root.addView(fullscreenToggle, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(14); rightMargin = dp(14)
+        })
+        fullscreenBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = rounded(Color.argb(215, 18, 22, 34), 16, LaptopDeck.STROKE)
+            visibility = View.GONE
+        }
+        fun barButton(label: String, run: () -> Unit) = TextView(this).apply {
+            text = label; textSize = 12f; gravity = Gravity.CENTER
+            setTextColor(LaptopDeck.TEXT)
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(LaptopDeck.KEY, 10)
+            setOnClickListener {
+                run()
+                uiHandler.removeCallbacks(hideFullscreenBar)
+                uiHandler.postDelayed(hideFullscreenBar, 5000)
+            }
+        }
+        val navKey = { code: Int -> { if (inputBridge.ready) inputBridge.pressKey(code) } }
+        fullscreenBar.addView(barButton("Back", navKey(android.view.KeyEvent.KEYCODE_BACK)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("Home", navKey(android.view.KeyEvent.KEYCODE_HOME)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("Recent", navKey(android.view.KeyEvent.KEYCODE_APP_SWITCH)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("⟲ Putar") { setFullscreen(if (fullscreenMode == 2) 1 else 2) }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("Keluar layar penuh") { setFullscreen(0) }.apply {
+            background = rounded(LaptopDeck.ACCENT, 10)
+        }, LinearLayout.LayoutParams(-2, dp(36)))
+        root.addView(fullscreenBar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(62); rightMargin = dp(14)
+        })
+    }
+
+    /** Asisten menu: in-overlay sheet (no window switch, so nothing touches the desktop by accident). */
+    private fun showAssistant() {
+        if (assistantSheet != null) { closeAssistant(); return }
+        val scrim = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            isClickable = true
+            setOnClickListener { closeAssistant() }
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = rounded(LaptopDeck.PANEL, 22, LaptopDeck.STROKE)
+            isClickable = true
+        }
+        panel.addView(TextView(this).apply {
+            text = "✦  Asisten"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(LaptopDeck.TEXT); setPadding(dp(2), 0, 0, dp(10))
+        })
+        fun item(title: String, subtitle: String, run: () -> Unit) {
+            panel.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                background = rounded(LaptopDeck.KEY, 14)
+                addView(TextView(context).apply { text = title; textSize = 14f; setTextColor(LaptopDeck.TEXT); typeface = Typeface.DEFAULT_BOLD })
+                addView(TextView(context).apply { text = subtitle; textSize = 11f; setTextColor(LaptopDeck.TEXT_DIM) })
+                setOnClickListener { closeAssistant(); run() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+        item("Layar penuh · Portrait", "Desktop memenuhi layar tegak, sentuh langsung") { setFullscreen(1) }
+        item("Layar penuh · Landscape", "Desktop memenuhi layar mendatar, cocok untuk game") { setFullscreen(2) }
+        item("Pengaturan & log", "Izin Shizuku, Accessibility, Log diagnosis") { showSettings() }
+        scrim.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            leftMargin = dp(18); rightMargin = dp(18)
+        })
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        assistantSheet = scrim
+    }
+
+    private fun closeAssistant() {
+        assistantSheet?.let { root.removeView(it) }
+        assistantSheet = null
+    }
+
+    /**
+     * Fullscreen: the virtual display gets the phone's aspect ratio (wm size -d, no display
+     * re-creation so open apps stay), the preview fills the whole screen and touch goes
+     * straight to the desktop. Landscape locks the overlay orientation to landscape.
+     */
+    private fun setFullscreen(mode: Int) {
+        if (mode == fullscreenMode) return
+        val id = displayId
+        if (mode != 0 && (id < 0 || !inputBridge.ready)) { toast("Mulai Virtual Display terlebih dahulu"); return }
+        val real = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealMetrics(real)
+        val short = minOf(real.widthPixels, real.heightPixels)
+        val long = maxOf(real.widthPixels, real.heightPixels)
+        val targetShort = ((short * 0.75f).toInt().coerceIn(720, 1080)) and 1.inv()
+        val targetLong = ((targetShort.toLong() * long / short).toInt()) and 1.inv()
+        val command = when (mode) {
+            1 -> "wm size ${targetShort}x$targetLong -d $id"
+            2 -> "wm size ${targetLong}x$targetShort -d $id"
+            else -> "wm size reset -d $id"
+        }
+        Thread {
+            val result = if (id >= 0) runCatching { ShizukuShell.run(command) } else Result.success("")
+            result.onFailure { addLog("FULLSCREEN_ERROR", it.message ?: "wm size gagal") }
+            Thread.sleep(300)
+            runOnUiThread {
+                addLog("FULLSCREEN", "mode=$mode cmd=$command")
+                applyFullscreenLayout(mode)
+            }
+        }.start()
+    }
+
+    private fun applyFullscreenLayout(mode: Int) {
+        val wasFull = fullscreenMode != 0
+        fullscreenMode = mode
+        virtualMouse.releaseAll()
+        pointerVisible = false
+        pointerOverlay.visibility = View.GONE
+        // The source size changes, so rebuild the mirror once the preview surface is recreated.
+        mirrorController.release()
+        if (mode != 0 && !wasFull) {
+            previewHome = previewFrame.parent as? ViewGroup
+            previewHomeIndex = previewHome?.indexOfChild(previewFrame) ?: 0
+            previewHomeParams = previewFrame.layoutParams
+            previewHome?.removeView(previewFrame)
+            previewFrame.background = null
+            previewFrame.setBackgroundColor(Color.BLACK)
+            root.addView(previewFrame, 0, FrameLayout.LayoutParams(-1, -1))
+            column.visibility = View.GONE
+        } else if (mode == 0 && wasFull) {
+            root.removeView(previewFrame)
+            previewFrame.background = rounded(Color.rgb(5, 8, 14), 22, LaptopDeck.STROKE)
+            previewHome?.addView(previewFrame, previewHomeIndex, previewHomeParams ?: LinearLayout.LayoutParams(-1, dp(300)))
+            column.visibility = View.VISIBLE
+        }
+        fullscreenToggle.visibility = if (mode != 0) View.VISIBLE else View.GONE
+        fullscreenBar.visibility = View.GONE
+        fullscreenToggle.bringToFront(); fullscreenBar.bringToFront()
+        applyRootPadding()
+        val orientation = when (mode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> deckOrientation
+        }
+        DisplayAccessibilityService.instance?.setHostOrientation(orientation)
+        requestedOrientation = orientation
+        val id = pendingMirrorDisplayId
+        if (id >= 0) mirrorView.postDelayed({ if (!mirrorController.isAttached()) attachPendingMirror(id) }, 450)
+        if (mode != 0) toast(if (mode == 2) "Layar penuh landscape • ketuk ⋯ untuk kontrol" else "Layar penuh portrait • ketuk ⋯ untuk kontrol")
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -363,8 +511,12 @@ class MainActivity : Activity() {
         setPadding(dp(10), dp(9), dp(10), dp(9))
         setBackgroundColor(Color.rgb(22, 29, 42))
     }
-    private fun action(label: String, run: () -> Unit) = Button(this).apply {
-        text = label; textSize = 11f; setOnClickListener { run() }
+    private fun action(label: String, primary: Boolean = false, run: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 12f; gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = rounded(if (primary) LaptopDeck.ACCENT else LaptopDeck.PANEL, 12, if (primary) null else LaptopDeck.STROKE)
+        setOnClickListener { run() }
     }
 
     private fun startDisplay() {
@@ -389,6 +541,8 @@ class MainActivity : Activity() {
                 val overlay = allExternal.firstOrNull { it.name.contains("Overlay", true) }
                     ?: allExternal.singleOrNull()
                 displayId = overlay?.displayId ?: -1
+                // Clear a forced size remembered from a previous fullscreen session.
+                if (displayId >= 0) runCatching { ShizukuShell.run("wm size reset -d $displayId") }
                 displayId
             }
             runOnUiThread {
@@ -411,7 +565,9 @@ class MainActivity : Activity() {
         addLog("DISPLAY", "Stop diminta; izin=" + ShizukuShell.granted())
         if (!ShizukuShell.granted()) { showSettings(); return }
         Thread {
+            val oldId = displayId
             val result = runCatching {
+                if (oldId >= 0) runCatching { ShizukuShell.run("wm size reset -d $oldId") }
                 val output = ShizukuShell.run("settings put global overlay_display_devices null")
                 addLog("SHELL", "Reset overlay_display_devices selesai; output=" + output.ifBlank { "(kosong)" })
                 Thread.sleep(450)
@@ -420,6 +576,9 @@ class MainActivity : Activity() {
             runOnUiThread {
                 result.onSuccess {
                 pendingMirrorDisplayId = -1
+                closeAssistant()
+                if (fullscreenMode != 0) applyFullscreenLayout(0)
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 virtualMouse.releaseAll()
                 pointerVisible = false
                 pointerOverlay.visibility = View.GONE
@@ -519,7 +678,7 @@ class MainActivity : Activity() {
         virtualMouse.y = metrics.heightPixels / 2f
         val attached = mirrorController.attach(
             id, mirrorView, service, metrics.widthPixels, metrics.heightPixels,
-            fillWidth = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
+            fillWidth = cropPreview()
         )
         preview.visibility = View.GONE
         if (attached) addLog("PREVIEW_INPUT", "Preview siap menerima tap/drag; cursor overlay aktif")
@@ -562,9 +721,12 @@ class MainActivity : Activity() {
         if (mirrorView.width <= 0 || mirrorView.height <= 0) return 1f
         val widthScale = mirrorView.width.toFloat() / mirrorSourceWidth
         val heightScale = mirrorView.height.toFloat() / mirrorSourceHeight
-        return if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
-            maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
+        return if (cropPreview()) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
     }
+
+    /** Square desktop in the portrait deck fills the width (center crop); everything else fits fully. */
+    private fun cropPreview(): Boolean =
+        fullscreenMode == 0 && portraitDeck && kotlin.math.abs(mirrorSourceWidth - mirrorSourceHeight) < 8
 
     private fun previewFitScaleWidth(): Float = (mirrorSourceWidth * previewScale()).coerceAtLeast(1f)
 
@@ -575,11 +737,12 @@ class MainActivity : Activity() {
         val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
         pointerX = left + virtualMouse.x * scale
         pointerY = top + virtualMouse.y * scale
+        pointerOverlay.translationX = pointerX
+        pointerOverlay.translationY = pointerY
         if (!pointerVisible) {
             pointerVisible = true
             pointerOverlay.visibility = View.VISIBLE
         }
-        pointerOverlay.postInvalidateOnAnimation()
     }
 
     private fun previewToDisplay(x: Float, y: Float): Pair<Int, Int> {

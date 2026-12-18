@@ -57,6 +57,14 @@ class InputBridge(
             KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KEY_FLAGS, InputDevice.SOURCE_KEYBOARD))
     }
 
+    /** Navigation keys (Back/Home/Recent) routed to the virtual display only. */
+    fun pressKey(code: Int) {
+        val now = SystemClock.uptimeMillis()
+        val flags = KeyEvent.FLAG_KEEP_TOUCH_MODE or KeyEvent.FLAG_VIRTUAL_HARD_KEY
+        key(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags, InputDevice.SOURCE_KEYBOARD))
+        key(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags, InputDevice.SOURCE_KEYBOARD))
+    }
+
     /** Types a character (symbols included) using the virtual keyboard map. */
     fun typeChar(c: Char) {
         val events = charMap?.getEvents(charArrayOf(c)) ?: return
@@ -96,12 +104,9 @@ class InputBridge(
 
 /** Virtual laptop mouse: cursor position, buttons, hover, drag and wheel scroll. */
 class VirtualMouse(private val bridge: InputBridge) {
-    private val moveHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    private var movePending = false
-    private val flushMove = Runnable {
-        movePending = false
-        emit(if (buttons != 0) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE)
-    }
+    // Position updates are coalesced per touch batch (one event per input frame) and
+    // sent immediately on flush(): no timer delay between finger and cursor.
+    @Volatile private var moveDirty = false
     var x = 540f
     var y = 540f
     var width = 1080
@@ -119,18 +124,15 @@ class VirtualMouse(private val bridge: InputBridge) {
     fun moveBy(dx: Float, dy: Float) {
         x = (x + dx).coerceIn(0f, (width - 1).toFloat())
         y = (y + dy).coerceIn(0f, (height - 1).toFloat())
-        // Coalesce bursts of touchpad motion to one latest-position event per frame.
-        // Button transitions always flush first, preserving DOWN/MOVE/UP ordering.
-        if (!movePending) {
-            movePending = true
-            moveHandler.postDelayed(flushMove, 16L)
-        }
+        moveDirty = true
     }
 
+    /** Emit the latest cursor position now (called once per touch batch). */
+    fun flush() = flushPendingMove()
+
     private fun flushPendingMove() {
-        if (movePending) {
-            moveHandler.removeCallbacks(flushMove)
-            movePending = false
+        if (moveDirty) {
+            moveDirty = false
             emit(if (buttons != 0) MotionEvent.ACTION_MOVE else MotionEvent.ACTION_HOVER_MOVE)
         }
     }

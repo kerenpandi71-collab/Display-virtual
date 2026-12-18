@@ -50,27 +50,9 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
                 reply.recycle()
             }
 
-            // Fill the preview width. Portrait uses a centered vertical crop
-            // rather than shrinking the image and leaving side gutters.
-            val widthScale = target.width.toFloat() / sourceWidth.toFloat()
-            val heightScale = target.height.toFloat() / sourceHeight.toFloat()
-            val scale = if (fillWidth) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
-            val fittedWidth = sourceWidth * scale
-            val fittedHeight = sourceHeight * scale
-            val left = (target.width - fittedWidth) / 2f
-            val top = (target.height - fittedHeight) / 2f
-
-            val transaction = SurfaceControl.Transaction()
-            invokeTransaction(transaction, "reparent", leash, target.surfaceControl)
-            invokeTransaction(transaction, "setMatrix", leash, scale, 0f, 0f, scale)
-            invokeTransaction(transaction, "setPosition", leash, left, top)
-            invokeTransaction(transaction, "show", leash)
-            invokeTransaction(transaction, "apply")
+            applyGeometry(leash!!, target, sourceWidth, sourceHeight, fillWidth, reparent = true)
             mirror = leash
-            log(
-                "MIRROR",
-                "Mirror terpasang utuh; displayId=$displayId source=${sourceWidth}x$sourceHeight target=${target.width}x${target.height} scale=$scale offset=${left},$top"
-            )
+            log("MIRROR", "Mirror terpasang; displayId=$displayId source=${sourceWidth}x$sourceHeight target=${target.width}x${target.height}")
             true
         } catch (t: Throwable) {
             leash?.let { runCatching { invokeRelease(it) } }
@@ -81,6 +63,31 @@ class DisplayMirrorController(private val log: (String, String) -> Unit) {
     }
 
     fun isAttached(): Boolean = mirror != null
+
+    /** Re-fit the existing mirror after the preview was resized/rotated (no new mirror needed). */
+    fun relayout(target: SurfaceView, sourceWidth: Int, sourceHeight: Int, fillWidth: Boolean) {
+        val leash = mirror ?: return
+        if (target.width <= 0 || target.height <= 0) return
+        runCatching { applyGeometry(leash, target, sourceWidth, sourceHeight, fillWidth, reparent = false) }
+            .onFailure { log("MIRROR_ERROR", android.util.Log.getStackTraceString(it.cause ?: it)) }
+    }
+
+    private fun applyGeometry(
+        leash: SurfaceControl, target: SurfaceView, sourceWidth: Int, sourceHeight: Int,
+        fillWidth: Boolean, reparent: Boolean
+    ) {
+        val widthScale = target.width.toFloat() / sourceWidth.toFloat()
+        val heightScale = target.height.toFloat() / sourceHeight.toFloat()
+        val scale = if (fillWidth) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
+        val left = (target.width - sourceWidth * scale) / 2f
+        val top = (target.height - sourceHeight * scale) / 2f
+        val transaction = SurfaceControl.Transaction()
+        if (reparent) invokeTransaction(transaction, "reparent", leash, target.surfaceControl)
+        invokeTransaction(transaction, "setMatrix", leash, scale, 0f, 0f, scale)
+        invokeTransaction(transaction, "setPosition", leash, left, top)
+        if (reparent) invokeTransaction(transaction, "show", leash)
+        invokeTransaction(transaction, "apply")
+    }
 
     fun release() {
         val leash = mirror ?: return
