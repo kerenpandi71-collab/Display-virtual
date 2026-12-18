@@ -234,7 +234,7 @@ class MainActivity : Activity() {
         val portraitLayout = portraitDeck
         column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (portraitLayout) setPadding(dp(8), dp(4), dp(8), dp(6))
+            if (portraitLayout) setPadding(0, dp(4), 0, dp(6))
             else setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         header = LinearLayout(this).apply {
@@ -320,7 +320,7 @@ class MainActivity : Activity() {
         val previewHeight = if (portraitLayout) {
             // Reserve a reliable keyboard and touchpad area, then give the preview
             // the remaining height. Keep all dimensions in pixels after dp conversion.
-            (screenH - dp(24 + 48 + 58 + 240 + 100 + 20)).coerceIn(dp(240), screenW)
+            (screenH - dp(24 + 48 + 58 + 240 + 20)).coerceIn(dp(240), screenW)
         } else {
             (screenH - dp(300)).coerceAtLeast(dp(160))
         }
