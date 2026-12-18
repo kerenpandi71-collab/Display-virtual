@@ -439,8 +439,8 @@ class LaptopDeck(
             Key(if (symbols) "ABC" else "123", weight = 1.05f, modifier = true) { symbols = !symbols; renderKeyboard() },
             Key("spasi", KeyEvent.KEYCODE_SPACE, weight = 3.3f)
         )
-        val keyH = if (portraitLayout) 44 else 34
-        val smallH = if (portraitLayout) 32 else 28
+        val keyH = if (portraitLayout) 46 else 34
+        val smallH = if (portraitLayout) 34 else 28
         rows.forEach { row -> keyboardBox.addView(rowView(row, if (row.first().small) smallH else keyH)) }
         // Bottom row with ◀ ▲▼ ▶ arrow cluster.
         val last = rowView(bottom, keyH)
@@ -487,7 +487,7 @@ class LaptopDeck(
             textSize = when {
                 key.small -> 11f
                 key.label.length > 1 -> 13f
-                portraitLayout -> 18f
+                portraitLayout -> 19f
                 else -> 16f
             }
             typeface = if (key.modifier) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
