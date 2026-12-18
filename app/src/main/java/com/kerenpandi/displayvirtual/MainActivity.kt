@@ -86,6 +86,7 @@ class MainActivity : Activity() {
     private var keepStatusBar: Boolean
         get() = uiPrefs.getBoolean("keep_status_bar", true)
         set(value) { uiPrefs.edit().putBoolean("keep_status_bar", value).apply() }
+    private var navBarInsetBottom = -1
     private var portraitDeck = true
     private val deckOrientation get() =
         if (portraitDeck) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -200,6 +201,7 @@ class MainActivity : Activity() {
             desktopControlRow.visibility = View.VISIBLE
             desktopKeyboard.visibility = View.VISIBLE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            column.setPadding(0, dp(4), 0, 0)
             column.requestLayout()
         }
         applyRootPadding()
@@ -219,6 +221,7 @@ class MainActivity : Activity() {
             desktopControlRow.visibility = View.GONE
             desktopKeyboard.visibility = View.GONE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, menuPreviewHeightPx)
+            column.setPadding(0, dp(4), 0, dp(6))
             column.requestLayout()
         }
         settingsButton.visibility = View.VISIBLE
@@ -232,7 +235,15 @@ class MainActivity : Activity() {
     private fun applyRootPadding() {
         // When the phone status bar is kept, the overlay window already starts below it.
         val top = if (uiHosted && keepStatusBar || fullscreenMode != 0) 0 else systemBarHeight("status_bar_height")
-        val bottom = if (fullscreenMode != 0) 0 else systemBarHeight("navigation_bar_height")
+        val dimen = systemBarHeight("navigation_bar_height")
+        // Prefer the real navigation-bar inset reported to the host window: on gesture-nav
+        // devices it is far smaller than the navigation_bar_height dimen, which used to
+        // leave an empty strip below the control row.
+        val bottom = when {
+            fullscreenMode != 0 -> 0
+            navBarInsetBottom in 1 until dimen -> navBarInsetBottom
+            else -> dimen
+        }
         root.setPadding(0, top, 0, bottom)
     }
 
@@ -255,6 +266,15 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(LaptopDeck.BG) }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bottom = if (android.os.Build.VERSION.SDK_INT >= 30)
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom else 0
+            if (bottom > 0 && bottom != navBarInsetBottom) {
+                navBarInsetBottom = bottom
+                applyRootPadding()
+            }
+            insets
+        }
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
 
