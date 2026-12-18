@@ -314,13 +314,13 @@ class MainActivity : Activity() {
             onCursorChanged = { showMouseCursor() },
             onNotReady = { toast("Mulai Virtual Display terlebih dahulu") }
         )
-        // Portrait laptop layout: keyboard directly below preview, mouse touchpad
-        // at the bottom of the input panel. Keep the original landscape order.
+        // Portrait laptop layout: touchpad directly below preview, keyboard at the bottom.
+        // Landscape keeps its existing order and sizing.
         if (portraitLayout) {
-            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
+            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply {
                 topMargin = dp(7)
             })
-            inputCard.addView(deck.buildTouchpad(), LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            inputCard.addView(deck.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(10)
             })
         } else {
@@ -380,8 +380,8 @@ class MainActivity : Activity() {
         bindMirrorUserService()
         Thread {
             val result = runCatching {
-                addLog("DISPLAY", "Mengirim perintah membuat overlay 720x720/200 untuk mengurangi beban GPU")
-                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x720/200'")
+                addLog("DISPLAY", "Membuat overlay 720x720/200 dengan dukungan status bar/system decorations")
+                val commandResult = ShizukuShell.run("settings put global overlay_display_devices '720x720/200,should_show_system_decorations'")
                 addLog("SHELL", "Set overlay display selesai; output=" + commandResult.ifBlank { "(kosong)" })
                 Thread.sleep(1200)
                 val allExternal = dm.displays.filter { it.displayId != 0 }
