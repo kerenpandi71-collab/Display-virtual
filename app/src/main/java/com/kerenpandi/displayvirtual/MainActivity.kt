@@ -58,6 +58,8 @@ class MainActivity : Activity() {
     private lateinit var header: LinearLayout
     private lateinit var column: LinearLayout
     private lateinit var previewFrame: FrameLayout
+    private lateinit var desktopControlRow: View
+    private lateinit var desktopKeyboard: View
     private var menuPreviewHeightPx = 0
     private var previewHome: ViewGroup? = null
     private var previewHomeIndex = 0
@@ -186,8 +188,10 @@ class MainActivity : Activity() {
         }
         uiHosted = true
         if (portraitDeck) {
-            // Only after Start succeeds: expand preview into free height so toolbar controls
-            // and keyboard sit lower. The pre-start menu remains at its fixed dimensions.
+            // Reveal the desktop workspace only after Start succeeds.
+            previewFrame.visibility = View.VISIBLE
+            desktopControlRow.visibility = View.VISIBLE
+            desktopKeyboard.visibility = View.VISIBLE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
             column.requestLayout()
         }
@@ -203,6 +207,10 @@ class MainActivity : Activity() {
         root.setPadding(0, 0, 0, 0)
         uiHosted = false
         if (portraitDeck) {
+            // Stop returns to the minimal three-action menu.
+            previewFrame.visibility = View.GONE
+            desktopControlRow.visibility = View.GONE
+            desktopKeyboard.visibility = View.GONE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, menuPreviewHeightPx)
             column.requestLayout()
         }
@@ -346,11 +354,16 @@ class MainActivity : Activity() {
         )
 
         if (portraitLayout) {
-            // Pre-start menu keeps its original fixed preview height.
+            // Keep the pre-start screen limited to the three menu actions.
+            // Desktop preview, navigation controls and keyboard appear only after Start.
+            desktopControlRow = deckController.buildControlRow()
+            desktopKeyboard = deckController.buildKeyboard()
+            previewFrame.visibility = View.GONE
+            desktopControlRow.visibility = View.GONE
+            desktopKeyboard.visibility = View.GONE
             column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
-            column.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            // No visible touchpad panel: mouse gestures are handled directly on the preview.
-            column.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply {
+            column.addView(desktopControlRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            column.addView(desktopKeyboard, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(8)
                 bottomMargin = 0
             })
