@@ -66,6 +66,11 @@ class MainActivity : Activity() {
     private var previewHomeParams: ViewGroup.LayoutParams? = null
     private lateinit var fullscreenBar: LinearLayout
     private lateinit var fullscreenToggle: TextView
+    private lateinit var homeMenu: LinearLayout
+    private lateinit var shizukuDot: View
+    private lateinit var overlayDot: View
+    private lateinit var accessDot: View
+    private lateinit var resChip: TextView
     private var assistantSheet: View? = null
     private lateinit var deckController: LaptopDeck
     private var inputMode: String
@@ -174,6 +179,7 @@ class MainActivity : Activity() {
         settingsButton.visibility = View.GONE
         header.visibility = View.GONE
         status.visibility = View.GONE
+        homeMenu.visibility = View.GONE
         applyRootPadding()
         val ok = service.showHost(root, if (fullscreenMode == 2) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else if (fullscreenMode == 1) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else deckOrientation,
@@ -181,6 +187,7 @@ class MainActivity : Activity() {
         if (!ok) {
             settingsButton.visibility = View.VISIBLE
             header.visibility = View.VISIBLE
+            homeMenu.visibility = View.VISIBLE
             root.setPadding(0, 0, 0, 0)
             setContentView(root)
             addLog("HOST_ERROR", "Gagal memindahkan UI ke accessibility overlay")
@@ -216,6 +223,7 @@ class MainActivity : Activity() {
         }
         settingsButton.visibility = View.VISIBLE
         header.visibility = View.VISIBLE
+        homeMenu.visibility = View.VISIBLE
         if (!portraitDeck) status.visibility = View.VISIBLE
         if (!isFinishing && !isDestroyed) setContentView(root)
         addLog("HOST", "UI dikembalikan ke activity")
@@ -280,6 +288,8 @@ class MainActivity : Activity() {
         }
         column.addView(status)
         if (portraitLayout) status.visibility = View.GONE
+        homeMenu = buildHomeMenu()
+        column.addView(homeMenu, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
         previewFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(5, 8, 14))
@@ -392,6 +402,131 @@ class MainActivity : Activity() {
     private fun rounded(color: Int, radiusDp: Int, stroke: Int? = null) = android.graphics.drawable.GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radiusDp).toFloat()
         if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    // ------------------------------------------------------------ pre-start home menu
+
+    /** Pre-start menu: hero, permission checklist, resolution chip and a large Start button. */
+    private fun buildHomeMenu(): LinearLayout {
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(14), dp(4))
+        }
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(32, 44, 70), Color.rgb(15, 20, 32))
+            ).apply { cornerRadius = dp(24).toFloat(); setStroke(dp(1), LaptopDeck.STROKE) }
+        }
+        hero.addView(TextView(this).apply {
+            text = "🖥️"; textSize = 34f; gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(10))
+        })
+        hero.addView(TextView(this).apply {
+            text = "Display Virtual"; textSize = 22f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(LaptopDeck.TEXT); gravity = Gravity.CENTER
+        })
+        hero.addView(TextView(this).apply {
+            text = "Ubah HP jadi desktop — layar virtual, touchpad & keyboard gaya laptop"
+            textSize = 12f; setTextColor(LaptopDeck.TEXT_DIM); gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), 0)
+        })
+        hero.addView(TextView(this).apply {
+            text = "▶  Mulai Display"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(LaptopDeck.ACCENT, 16)
+            setOnClickListener { startDisplay() }
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(16) })
+        menu.addView(hero)
+
+        val prep = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(6))
+            background = rounded(LaptopDeck.PANEL, 18, LaptopDeck.STROKE)
+        }
+        prep.addView(TextView(this).apply {
+            text = "Persiapan"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(LaptopDeck.TEXT); setPadding(dp(2), 0, 0, dp(8))
+        })
+        fun statusDot() = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(10), dp(10)).apply { gravity = Gravity.CENTER_VERTICAL } }
+        fun row(dot: View, title: String, subtitle: String, open: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(LaptopDeck.KEY, 14)
+            isClickable = true
+            setOnClickListener { open() }
+            addView(dot)
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply {
+                    text = title; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(LaptopDeck.TEXT)
+                })
+                addView(TextView(context).apply {
+                    text = subtitle; textSize = 11f; setTextColor(LaptopDeck.TEXT_DIM)
+                })
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
+            addView(TextView(context).apply {
+                text = "›"; textSize = 18f; setTextColor(LaptopDeck.TEXT_DIM)
+            })
+        }
+
+        shizukuDot = statusDot()
+        prep.addView(row(shizukuDot, "Shizuku", "Jalankan lewat wireless debugging atau ADB") {
+            if (Shizuku.pingBinder()) {
+                if (!ShizukuShell.granted()) Shizuku.requestPermission(requestCode) else toast("Shizuku sudah diizinkan")
+            } else toast("Buka aplikasi Shizuku dan mulai service-nya dulu")
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        overlayDot = statusDot()
+        prep.addView(row(overlayDot, "Tampil di atas aplikasi", "Izin overlay untuk jendela desktop virtual") {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else toast("Izin overlay sudah aktif")
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        accessDot = statusDot()
+        prep.addView(row(accessDot, "Layanan Accessibility", "Untuk menampung UI desktop di atas overlay") {
+            if (!isAccessibilityEnabled()) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else toast("Accessibility sudah aktif")
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        resChip = TextView(this).apply {
+            text = ""; textSize = 12f; setTextColor(LaptopDeck.TEXT)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(LaptopDeck.KEY, 12, LaptopDeck.STROKE)
+            isClickable = true
+            setOnClickListener { showCustomDisplayDialog() }
+        }
+        prep.addView(resChip, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(2); bottomMargin = dp(4) })
+        menu.addView(prep, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+
+        menu.addView(TextView(this).apply {
+            text = "Setelah mulai, desktop muncul di layar virtual — kendalikan dengan touchpad & keyboard di bawah."
+            textSize = 11f; setTextColor(LaptopDeck.TEXT_DIM); gravity = Gravity.CENTER
+            setPadding(dp(10), dp(10), dp(10), dp(4))
+        })
+        return menu
+    }
+
+    private fun statusDotColor(ok: Boolean, pending: Boolean) = when {
+        ok -> Color.rgb(74, 222, 128)
+        pending -> Color.rgb(250, 204, 21)
+        else -> Color.rgb(248, 113, 113)
+    }
+
+    private fun refreshHomePanel() {
+        if (!::homeMenu.isInitialized) return
+        val shizukuConnected = ShizukuShell.available()
+        val shizukuOk = shizukuConnected && ShizukuShell.granted()
+        shizukuDot.background = rounded(statusDotColor(shizukuOk, shizukuConnected && !shizukuOk), 5)
+        val overlayOk = Settings.canDrawOverlays(this)
+        overlayDot.background = rounded(statusDotColor(overlayOk, false), 5)
+        val accessOk = isAccessibilityEnabled()
+        accessDot.background = rounded(statusDotColor(accessOk, false), 5)
+        resChip.text = "Resolusi: ${customWidth}×${customHeight} · ${customDpi} DPI"
     }
 
     // ------------------------------------------------------------ fullscreen + assistant
@@ -985,6 +1120,7 @@ class MainActivity : Activity() {
         val overlay = if (Settings.canDrawOverlays(this)) "Overlay: OK" else "Overlay: perlu izin"
         val accessibility = isAccessibilityEnabled()
         status.text = sh + "   •   " + overlay + "   •   Accessibility: " + (if (accessibility) "OK" else "perlu aktif")
+        refreshHomePanel()
         addLog("STATUS", sh + "; " + overlay + "; Accessibility=" + accessibility + "; displayId=" + displayId)
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
