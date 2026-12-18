@@ -361,11 +361,17 @@ class MainActivity : Activity() {
             previewFrame.visibility = View.GONE
             desktopControlRow.visibility = View.GONE
             desktopKeyboard.visibility = View.GONE
+            // Active desktop order: expanded preview, keyboard, then navigation toolbar.
+            // Putting Back/Home/Recent and related controls below the keyboard frees
+            // vertical space for the mirrored display above.
             column.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
-            column.addView(desktopControlRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             column.addView(desktopKeyboard, LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(8)
                 bottomMargin = 0
+            })
+            column.addView(desktopControlRow, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(4)
             })
             setPreviewInputMode(inputMode)
         } else {
