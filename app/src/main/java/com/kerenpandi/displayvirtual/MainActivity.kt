@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private lateinit var accessDot: View
     private lateinit var resChip: TextView
     private var assistantSheet: View? = null
+    private var overlaySheet: View? = null
     private lateinit var deckController: LaptopDeck
     private var inputMode: String
         get() = uiPrefs.getString("input_mode", "touch") ?: "touch"
@@ -210,6 +211,7 @@ class MainActivity : Activity() {
     }
 
     private fun returnUiToActivity() {
+        closeOverlaySheet()
         if (!uiHosted) return
         DisplayAccessibilityService.instance?.removeHost(root)
         (root.parent as? android.view.ViewGroup)?.removeView(root)
@@ -232,15 +234,20 @@ class MainActivity : Activity() {
         addLog("HOST", "UI dikembalikan ke activity")
     }
 
+    private fun isGestureNav() = runCatching {
+        Settings.Secure.getInt(contentResolver, "navigation_mode", 0) == 2
+    }.getOrDefault(false)
+
     private fun applyRootPadding() {
         // When the phone status bar is kept, the overlay window already starts below it.
         val top = if (uiHosted && keepStatusBar || fullscreenMode != 0) 0 else systemBarHeight("status_bar_height")
         val dimen = systemBarHeight("navigation_bar_height")
-        // Prefer the real navigation-bar inset reported to the host window: on gesture-nav
-        // devices it is far smaller than the navigation_bar_height dimen, which used to
-        // leave an empty strip below the control row.
         val bottom = when {
             fullscreenMode != 0 -> 0
+            // Hosted desktop with gesture navigation: only a slim margin is reserved so the
+            // keyboard deck reaches the bottom; the gesture pill overlaps its edge slightly.
+            // 3-button navigation keeps the real inset so controls stay above the buttons.
+            uiHosted && isGestureNav() -> dp(4)
             navBarInsetBottom in 1 until dimen -> navBarInsetBottom
             else -> dimen
         }
@@ -647,7 +654,78 @@ class MainActivity : Activity() {
         assistantSheet = scrim
     }
 
+    // ------------------------------------------------------------ in-overlay sheets
+    // AlertDialogs never appear above the accessibility overlay, so settings reachable
+    // while the desktop is hosted are presented as sheets inside our own window.
+
+    private fun showOverlaySheet(title: String, content: View) {
+        closeOverlaySheet()
+        val scrim = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
+            isClickable = true
+            setOnClickListener { closeOverlaySheet() }
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = rounded(LaptopDeck.PANEL, 22, LaptopDeck.STROKE)
+            isClickable = true
+        }
+        panel.addView(TextView(this).apply {
+            text = "✦  $title"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(LaptopDeck.TEXT); setPadding(dp(2), 0, 0, dp(10))
+        })
+        panel.addView(content)
+        scrim.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            leftMargin = dp(18); rightMargin = dp(18)
+        })
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        overlaySheet = scrim
+    }
+
+    private fun closeOverlaySheet() {
+        overlaySheet?.let { root.removeView(it) }
+        overlaySheet = null
+    }
+
+    private fun sheetItem(title: String, subtitle: String, run: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        background = rounded(LaptopDeck.KEY, 14)
+        isClickable = true
+        setOnClickListener { closeOverlaySheet(); run() }
+        addView(TextView(context).apply {
+            text = title; textSize = 14f; setTextColor(LaptopDeck.TEXT); typeface = Typeface.DEFAULT_BOLD
+        })
+        addView(TextView(context).apply {
+            text = subtitle; textSize = 11f; setTextColor(LaptopDeck.TEXT_DIM)
+        })
+    }
+
+    private fun sheetButton(label: String, primary: Boolean, run: () -> Unit): View = TextView(this).apply {
+        text = label; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = rounded(if (primary) LaptopDeck.ACCENT else LaptopDeck.PANEL, 12, if (primary) null else LaptopDeck.STROKE)
+        isClickable = true
+        setOnClickListener { run() }
+    }
+
     private fun showInputModePicker() {
+        if (uiHosted) {
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            content.addView(sheetItem("Touchscreen langsung", "Sentuh desktop secara langsung seperti layar HP") {
+                inputMode = "touch"; setPreviewInputMode(inputMode)
+                addLog("INPUT_MODE", "Mode input diubah menjadi touch")
+                toast("Mode touchscreen aktif")
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            content.addView(sheetItem("Mouse / touchpad di atas preview", "Gerakan mouse muncul di atas desktop") {
+                inputMode = "mouse"; setPreviewInputMode(inputMode)
+                addLog("INPUT_MODE", "Mode input diubah menjadi mouse")
+                toast("Mode mouse aktif")
+            }, LinearLayout.LayoutParams(-1, -2))
+            showOverlaySheet("Mode input", content)
+            return
+        }
         val labels = arrayOf("Touchscreen langsung", "Mouse / touchpad di atas preview")
         val current = if (inputMode == "touch") 0 else 1
         android.app.AlertDialog.Builder(this).setTitle("Mode input")
@@ -674,7 +752,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showCustomDisplayDialog() {
+    private fun buildDisplayForm(): Pair<LinearLayout, Triple<android.widget.EditText, android.widget.EditText, android.widget.EditText>> {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
@@ -693,23 +771,55 @@ class MainActivity : Activity() {
         val widthField = field("Lebar (px)", customWidth)
         val heightField = field("Tinggi (px)", customHeight)
         val dpiField = field("Density (DPI)", customDpi)
+        return form to Triple(widthField, heightField, dpiField)
+    }
+
+    private fun saveDisplayConfig(w: Int?, h: Int?, dpi: Int?): Boolean {
+        if (w == null || h == null || dpi == null || w !in 480..2560 ||
+            h !in 480..2560 || dpi !in 120..480) {
+            toast("Resolusi 480–2560 px dan DPI 120–480")
+            return false
+        }
+        uiPrefs.edit().putInt("custom_width", w).putInt("custom_height", h)
+            .putInt("custom_dpi", dpi).apply()
+        addLog("DISPLAY_CONFIG", "Konfigurasi disimpan ${w}x${h}/${dpi}; berlaku saat Start berikutnya")
+        toast("Resolusi & DPI disimpan. Mulai ulang Virtual Display untuk menerapkan.")
+        return true
+    }
+
+    private fun showCustomDisplayDialog() {
+        if (uiHosted) {
+            val (form, fields) = buildDisplayForm()
+            val (widthField, heightField, dpiField) = fields
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(20), dp(8), dp(20), dp(4))
+            }
+            actions.addView(sheetButton("Simpan", true) {
+                if (saveDisplayConfig(widthField.text.toString().toIntOrNull(),
+                        heightField.text.toString().toIntOrNull(), dpiField.text.toString().toIntOrNull())) {
+                    closeOverlaySheet()
+                }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+            actions.addView(sheetButton("Batal", false) { closeOverlaySheet() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(form)
+                addView(actions)
+            }
+            showOverlaySheet("Resolusi & DPI Virtual", content)
+            return
+        }
+        val (form, fields) = buildDisplayForm()
+        val (widthField, heightField, dpiField) = fields
         val dialog = android.app.AlertDialog.Builder(this).setTitle("Resolusi & DPI Virtual")
             .setView(form).setPositiveButton("Simpan", null).setNegativeButton("Batal", null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val w = widthField.text.toString().toIntOrNull()
-                val h = heightField.text.toString().toIntOrNull()
-                val dpi = dpiField.text.toString().toIntOrNull()
-                if (w == null || h == null || dpi == null || w !in 480..2560 ||
-                    h !in 480..2560 || dpi !in 120..480) {
-                    toast("Resolusi 480–2560 px dan DPI 120–480")
-                    return@setOnClickListener
+                if (saveDisplayConfig(widthField.text.toString().toIntOrNull(),
+                        heightField.text.toString().toIntOrNull(), dpiField.text.toString().toIntOrNull())) {
+                    dialog.dismiss()
                 }
-                uiPrefs.edit().putInt("custom_width", w).putInt("custom_height", h)
-                    .putInt("custom_dpi", dpi).apply()
-                addLog("DISPLAY_CONFIG", "Konfigurasi disimpan ${w}x${h}/${dpi}; berlaku saat Start berikutnya")
-                dialog.dismiss()
-                toast("Resolusi & DPI disimpan. Mulai ulang Virtual Display untuk menerapkan.")
             }
         }
         dialog.show()
@@ -888,6 +998,7 @@ class MainActivity : Activity() {
                 result.onSuccess {
                 pendingMirrorDisplayId = -1
                 closeAssistant()
+                closeOverlaySheet()
                 if (fullscreenMode != 0) applyFullscreenLayout(0)
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 virtualMouse.releaseAll()
@@ -914,6 +1025,7 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings() {
+        if (uiHosted) { showSettingsSheet(); return }
         returnUiToActivity()
         var skipRehost = false
         val items = arrayOf("Izin Shizuku / ADB", "Izin tampil di atas aplikasi (Overlay)", "Aktifkan Accessibility", "Refresh status izin", "Log diagnosis • salin / hapus")
@@ -928,6 +1040,30 @@ class MainActivity : Activity() {
         }.setNegativeButton("Tutup", null)
             .setOnDismissListener { if (!skipRehost && displayId >= 0) hostUiInOverlay() }
             .show()
+    }
+
+    /** Settings as an in-overlay sheet; only system screens (permissions) leave the desktop. */
+    private fun showSettingsSheet() {
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun add(title: String, subtitle: String, run: () -> Unit) =
+            content.addView(sheetItem(title, subtitle, run), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        add("Izin Shizuku / ADB", "Minta izin Shizuku atau cek koneksinya") {
+            if (Shizuku.pingBinder()) {
+                if (!ShizukuShell.granted()) { returnUiToActivity(); Shizuku.requestPermission(requestCode) }
+                else toast("Shizuku sudah diizinkan")
+            } else toast("Buka aplikasi Shizuku dan mulai service")
+        }
+        add("Izin tampil di atas aplikasi (Overlay)", "Buka layar izin overlay sistem") {
+            returnUiToActivity()
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        add("Aktifkan Accessibility", "Buka layar Accessibility sistem") {
+            returnUiToActivity()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        add("Refresh status izin", "Periksa ulang Shizuku, overlay dan accessibility") { refreshStatus() }
+        add("Log diagnosis • salin / hapus", "Lihat, salin atau bersihkan log", run = { showDiagnosticLog() })
+        showOverlaySheet("Pengaturan & Perizinan", content)
     }
 
 
@@ -1065,8 +1201,12 @@ class MainActivity : Activity() {
         val scale = previewScale()
         val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
         val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
-        pointerX = left + virtualMouse.x * scale
-        pointerY = top + virtualMouse.y * scale
+        // Keep the whole arrow inside the preview: near the right/bottom edge the raw
+        // position would push the 22x30dp view past the clipped bounds and it would vanish.
+        pointerX = (left + virtualMouse.x * scale)
+            .coerceIn(0f, (mirrorView.width - dp(22)).coerceAtLeast(0).toFloat())
+        pointerY = (top + virtualMouse.y * scale)
+            .coerceIn(0f, (mirrorView.height - dp(30)).coerceAtLeast(0).toFloat())
         pointerOverlay.translationX = pointerX
         pointerOverlay.translationY = pointerY
         if (!pointerVisible) {
@@ -1092,8 +1232,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun showDiagnosticLog() {
-        val logView = TextView(this).apply {
+    private fun buildLogView(): TextView {
+        return TextView(this).apply {
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.rgb(220, 230, 240))
@@ -1103,6 +1243,41 @@ class MainActivity : Activity() {
             val serviceLog = getSharedPreferences("diagnostics", MODE_PRIVATE).getString("service_log", "").orEmpty()
             text = (appLog + serviceLog).ifBlank { "Belum ada log diagnosis." }
         }
+    }
+
+    private fun clearDiagnosticLog(logView: TextView) {
+        synchronized(diagnosticLog) { diagnosticLog.setLength(0) }
+        getSharedPreferences("diagnostics", MODE_PRIVATE).edit().remove("service_log").apply()
+        addLog("LOG", "Log dibersihkan oleh pengguna")
+        logView.text = synchronized(diagnosticLog) { diagnosticLog.toString() }
+        toast("Log dihapus")
+    }
+
+    private fun showDiagnosticLog() {
+        if (uiHosted) {
+            val logView = buildLogView()
+            val scroll = ScrollView(this).apply { addView(logView); setBackgroundColor(Color.rgb(8, 12, 19)) }
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(20), dp(8), dp(20), dp(4))
+            }
+            actions.addView(sheetButton("Salin", true) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnosis", logView.text))
+                toast("Log disalin")
+            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+            actions.addView(sheetButton("Hapus", false) { clearDiagnosticLog(logView) },
+                LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+            actions.addView(sheetButton("Tutup", false) { closeOverlaySheet() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(scroll, LinearLayout.LayoutParams(-1, dp(340)))
+                addView(actions)
+            }
+            showOverlaySheet("Log Diagnosis", content)
+            return
+        }
+        val logView = buildLogView()
         val scroll = ScrollView(this).apply { addView(logView); setBackgroundColor(Color.rgb(8, 12, 19)) }
         val dialog = android.app.AlertDialog.Builder(this).setTitle("Log Diagnosis").setView(scroll)
             .setPositiveButton("Salin", null).setNeutralButton("Hapus", null).setNegativeButton("Tutup", null).create()
@@ -1113,13 +1288,7 @@ class MainActivity : Activity() {
                 clipboard.setPrimaryClip(ClipData.newPlainText("Display Virtual diagnosis", logView.text))
                 toast("Log disalin")
             }
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                synchronized(diagnosticLog) { diagnosticLog.setLength(0) }
-                getSharedPreferences("diagnostics", MODE_PRIVATE).edit().remove("service_log").apply()
-                addLog("LOG", "Log dibersihkan oleh pengguna")
-                logView.text = synchronized(diagnosticLog) { diagnosticLog.toString() }
-                toast("Log dihapus")
-            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener { clearDiagnosticLog(logView) }
         }
         dialog.show()
     }
