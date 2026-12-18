@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var resChip: TextView
     private var assistantSheet: View? = null
     private var overlaySheet: View? = null
+    private var overlaySheetHasInput = false
     private lateinit var deckController: LaptopDeck
     private var inputMode: String
         get() = uiPrefs.getString("input_mode", "touch") ?: "touch"
@@ -202,6 +203,7 @@ class MainActivity : Activity() {
             desktopControlRow.visibility = View.VISIBLE
             desktopKeyboard.visibility = View.VISIBLE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            (desktopControlRow.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = 0
             column.setPadding(0, dp(4), 0, 0)
             column.requestLayout()
         }
@@ -223,6 +225,7 @@ class MainActivity : Activity() {
             desktopControlRow.visibility = View.GONE
             desktopKeyboard.visibility = View.GONE
             previewFrame.layoutParams = LinearLayout.LayoutParams(-1, menuPreviewHeightPx)
+            (desktopControlRow.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = dp(4)
             column.setPadding(0, dp(4), 0, dp(6))
             column.requestLayout()
         }
@@ -244,10 +247,11 @@ class MainActivity : Activity() {
         val dimen = systemBarHeight("navigation_bar_height")
         val bottom = when {
             fullscreenMode != 0 -> 0
-            // Hosted desktop with gesture navigation: only a slim margin is reserved so the
-            // keyboard deck reaches the bottom; the gesture pill overlaps its edge slightly.
+            // Hosted desktop with gesture navigation: no reserved strip, the keyboard deck
+            // reaches the bottom and the gesture pill overlaps its edge slightly.
             // 3-button navigation keeps the real inset so controls stay above the buttons.
-            uiHosted && isGestureNav() -> dp(4)
+            uiHosted && isGestureNav() -> 0
+            uiHosted && navBarInsetBottom >= 0 -> navBarInsetBottom
             navBarInsetBottom in 1 until dimen -> navBarInsetBottom
             else -> dimen
         }
@@ -597,6 +601,7 @@ class MainActivity : Activity() {
         fullscreenBar.addView(barButton("Home", navKey(android.view.KeyEvent.KEYCODE_HOME)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("Recent", navKey(android.view.KeyEvent.KEYCODE_APP_SWITCH)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("⟲ Putar") { setFullscreen(if (fullscreenMode == 2) 1 else 2) }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("⌨ Ketik") { toggleTypingPanel() }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("Keluar layar penuh") { setFullscreen(0) }.apply {
             background = rounded(LaptopDeck.ACCENT, 10)
         }, LinearLayout.LayoutParams(-2, dp(36)))
@@ -658,8 +663,13 @@ class MainActivity : Activity() {
     // AlertDialogs never appear above the accessibility overlay, so settings reachable
     // while the desktop is hosted are presented as sheets inside our own window.
 
-    private fun showOverlaySheet(title: String, content: View) {
+    private fun showOverlaySheet(title: String, content: View, input: Boolean = false) {
         closeOverlaySheet()
+        overlaySheetHasInput = input
+        if (input) {
+            DisplayAccessibilityService.instance?.setHostInput(true)
+            if (uiHosted && portraitDeck && fullscreenMode == 0) hideDeckForTyping(true)
+        }
         val scrim = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(140, 0, 0, 0))
             isClickable = true
@@ -681,11 +691,43 @@ class MainActivity : Activity() {
         })
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
         overlaySheet = scrim
+        if (input) {
+            scrim.post {
+                val edit = findFirstEditText(scrim) ?: return@post
+                edit.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+                imm.showSoftInput(edit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
     }
 
     private fun closeOverlaySheet() {
         overlaySheet?.let { root.removeView(it) }
         overlaySheet = null
+        if (overlaySheetHasInput) {
+            overlaySheetHasInput = false
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.hideSoftInputFromWindow(root.windowToken, 0)
+            DisplayAccessibilityService.instance?.setHostInput(false)
+            if (uiHosted && portraitDeck && fullscreenMode == 0) hideDeckForTyping(false)
+        }
+    }
+
+    /** The custom deck would sit under the Android IME while typing; hide it temporarily. */
+    private fun hideDeckForTyping(hide: Boolean) {
+        if (!::desktopKeyboard.isInitialized) return
+        desktopKeyboard.visibility = if (hide) View.GONE else View.VISIBLE
+        desktopControlRow.visibility = if (hide) View.GONE else View.VISIBLE
+    }
+
+    private fun findFirstEditText(view: View): android.widget.EditText? {
+        if (view is android.widget.EditText) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findFirstEditText(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun sheetItem(title: String, subtitle: String, run: () -> Unit): View = LinearLayout(this).apply {
@@ -807,7 +849,7 @@ class MainActivity : Activity() {
                 addView(form)
                 addView(actions)
             }
-            showOverlaySheet("Resolusi & DPI Virtual", content)
+            showOverlaySheet("Resolusi & DPI Virtual", content, input = true)
             return
         }
         val (form, fields) = buildDisplayForm()
@@ -869,7 +911,81 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    // ------------------------------------------------------------ typing panel (fullscreen)
+
+    private var typingPanel: LinearLayout? = null
+    private var typingLast = ""
+
+    /**
+     * The Android IME cannot appear over an accessibility overlay unless the host window
+     * is focusable and fitted above the IME inset. While the typing panel is open the
+     * custom deck is already hidden (fullscreen), and typed text is forwarded to the
+     * virtual display through the input bridge — no clash with the custom keyboard.
+     */
+    private fun toggleTypingPanel() {
+        if (typingPanel != null) { closeTypingPanel(); return }
+        DisplayAccessibilityService.instance?.setHostInput(true)
+        val edit = android.widget.EditText(this).apply {
+            hint = "Ketik di sini, teks masuk ke desktop…"
+            setSingleLine(true)
+            setTextColor(LaptopDeck.TEXT); setHintTextColor(LaptopDeck.TEXT_DIM)
+            background = rounded(LaptopDeck.KEY, 12)
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        attachTypingForwarder(edit)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.argb(230, 18, 22, 34), 16, LaptopDeck.STROKE)
+        }
+        panel.addView(edit, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(8) })
+        panel.addView(sheetButton("Tutup", false) { closeTypingPanel() }, LinearLayout.LayoutParams(-2, dp(44)))
+        root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(60)
+        })
+        typingPanel = panel
+        panel.post {
+            edit.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.showSoftInput(edit, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun closeTypingPanel() {
+        typingPanel?.let { root.removeView(it) }
+        typingPanel = null
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.hideSoftInputFromWindow(root.windowToken, 0)
+        DisplayAccessibilityService.instance?.setHostInput(false)
+    }
+
+    /** Forward text deltas (words from suggestions included) and backspace to the desktop. */
+    private fun attachTypingForwarder(edit: android.widget.EditText) {
+        typingLast = ""
+        edit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable) {
+                val now = s.toString()
+                var common = 0
+                val min = minOf(typingLast.length, now.length)
+                while (common < min && typingLast[common] == now[common]) common++
+                repeat(typingLast.length - common) {
+                    if (inputBridge.ready) inputBridge.pressKey(android.view.KeyEvent.KEYCODE_DEL)
+                }
+                for (ch in now.substring(common)) {
+                    if (!inputBridge.ready) break
+                    if (ch == '\n') inputBridge.pressKey(android.view.KeyEvent.KEYCODE_ENTER)
+                    else inputBridge.typeChar(ch)
+                }
+                typingLast = now
+            }
+        })
+    }
+
     private fun applyFullscreenLayout(mode: Int) {
+        closeTypingPanel()
         val wasFull = fullscreenMode != 0
         fullscreenMode = mode
         virtualMouse.releaseAll()
@@ -999,6 +1115,7 @@ class MainActivity : Activity() {
                 pendingMirrorDisplayId = -1
                 closeAssistant()
                 closeOverlaySheet()
+                closeTypingPanel()
                 if (fullscreenMode != 0) applyFullscreenLayout(0)
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 virtualMouse.releaseAll()
