@@ -60,6 +60,10 @@ class MainActivity : Activity() {
     private lateinit var previewFrame: FrameLayout
     private lateinit var desktopControlRow: View
     private lateinit var desktopKeyboard: View
+    private var keyboardHome: ViewGroup? = null
+    private var keyboardHomeIndex = -1
+    private var keyboardHomeParams: ViewGroup.LayoutParams? = null
+    private var fullscreenKeyboardVisible = false
     private var menuPreviewHeightPx = 0
     private var previewHome: ViewGroup? = null
     private var previewHomeIndex = 0
@@ -390,11 +394,11 @@ class MainActivity : Activity() {
             onExit = { stopDisplay() }
         )
 
+        desktopControlRow = deckController.buildControlRow()
+        desktopKeyboard = deckController.buildKeyboard()
         if (portraitLayout) {
             // Keep the pre-start screen limited to the three menu actions.
             // Desktop preview, navigation controls and keyboard appear only after Start.
-            desktopControlRow = deckController.buildControlRow()
-            desktopKeyboard = deckController.buildKeyboard()
             previewFrame.visibility = View.GONE
             desktopControlRow.visibility = View.GONE
             desktopKeyboard.visibility = View.GONE
@@ -417,11 +421,16 @@ class MainActivity : Activity() {
             content.addView(previewFrame, LinearLayout.LayoutParams(-1, previewHeight))
             content.addView(deckController.buildControlRow(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             content.addView(deckController.buildTouchpad(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            content.addView(deckController.buildKeyboard(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+            content.addView(desktopKeyboard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
             scroll.addView(content)
             column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
+        desktopKeyboard.post {
+            keyboardHome = desktopKeyboard.parent as? ViewGroup
+            keyboardHomeIndex = keyboardHome?.indexOfChild(desktopKeyboard) ?: -1
+            keyboardHomeParams = desktopKeyboard.layoutParams
+        }
         buildFullscreenControls()
         setContentView(root)
     }
@@ -596,6 +605,7 @@ class MainActivity : Activity() {
         fullscreenBar.addView(barButton("Back", navKey(android.view.KeyEvent.KEYCODE_BACK)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("Home", navKey(android.view.KeyEvent.KEYCODE_HOME)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("Recent", navKey(android.view.KeyEvent.KEYCODE_APP_SWITCH)), LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
+        fullscreenBar.addView(barButton("⌨ Keyboard") { toggleFullscreenKeyboard() }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("⟲ Putar") { setFullscreen(if (fullscreenMode == 2) 1 else 2) }, LinearLayout.LayoutParams(-2, dp(36)).apply { marginEnd = dp(5) })
         fullscreenBar.addView(barButton("Keluar layar penuh") { setFullscreen(0) }.apply {
             background = rounded(LaptopDeck.ACCENT, 10)
@@ -603,6 +613,28 @@ class MainActivity : Activity() {
         root.addView(fullscreenBar, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
             topMargin = dp(62); rightMargin = dp(14)
         })
+    }
+
+    private fun toggleFullscreenKeyboard() {
+        if (fullscreenMode == 0) return
+        if (!fullscreenKeyboardVisible) {
+            (desktopKeyboard.parent as? ViewGroup)?.removeView(desktopKeyboard)
+            root.addView(desktopKeyboard, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            desktopKeyboard.visibility = View.VISIBLE
+            desktopKeyboard.bringToFront()
+            fullscreenToggle.bringToFront()
+            fullscreenBar.bringToFront()
+            fullscreenKeyboardVisible = true
+            addLog("FULLSCREEN_KEYBOARD", "Keyboard ditampilkan sebagai panel bawah")
+        } else {
+            (desktopKeyboard.parent as? ViewGroup)?.removeView(desktopKeyboard)
+            keyboardHome?.addView(desktopKeyboard,
+                keyboardHomeIndex.coerceAtLeast(0).coerceAtMost(keyboardHome?.childCount ?: 0),
+                keyboardHomeParams)
+            desktopKeyboard.visibility = View.VISIBLE
+            fullscreenKeyboardVisible = false
+            addLog("FULLSCREEN_KEYBOARD", "Keyboard fullscreen disembunyikan")
+        }
     }
 
     /** Asisten menu: in-overlay sheet (no window switch, so nothing touches the desktop by accident). */
@@ -887,6 +919,13 @@ class MainActivity : Activity() {
             root.addView(previewFrame, 0, FrameLayout.LayoutParams(-1, -1))
             column.visibility = View.GONE
         } else if (mode == 0 && wasFull) {
+            if (fullscreenKeyboardVisible) {
+                (desktopKeyboard.parent as? ViewGroup)?.removeView(desktopKeyboard)
+                keyboardHome?.addView(desktopKeyboard,
+                    keyboardHomeIndex.coerceAtLeast(0).coerceAtMost(keyboardHome?.childCount ?: 0),
+                    keyboardHomeParams)
+                fullscreenKeyboardVisible = false
+            }
             root.removeView(previewFrame)
             previewFrame.background = rounded(Color.rgb(5, 8, 14), 22, LaptopDeck.STROKE)
             previewHome?.addView(previewFrame, previewHomeIndex, previewHomeParams ?: LinearLayout.LayoutParams(-1, dp(300)))
@@ -1138,10 +1177,10 @@ class MainActivity : Activity() {
         addLog("MIRROR_GEOMETRY", "Source=${metrics.widthPixels}x${metrics.heightPixels}; target=${mirrorView.width}x${mirrorView.height}")
         mirrorSourceWidth = metrics.widthPixels
         mirrorSourceHeight = metrics.heightPixels
-        virtualMouse.width = metrics.widthPixels
-        virtualMouse.height = metrics.heightPixels
-        virtualMouse.x = metrics.widthPixels / 2f
-        virtualMouse.y = metrics.heightPixels / 2f
+        virtualMouse.setDisplayBounds(metrics.widthPixels, metrics.heightPixels, resetPosition = true)
+        pointerVisible = false
+        pointerOverlay.visibility = View.GONE
+        addLog("INPUT_BOUNDS", "Mouse dibatasi " + metrics.widthPixels + "x" + metrics.heightPixels + " untuk display=" + id)
         val attached = mirrorController.attach(
             id, mirrorView, service, metrics.widthPixels, metrics.heightPixels,
             fillWidth = cropPreview()
@@ -1187,7 +1226,9 @@ class MainActivity : Activity() {
         if (mirrorView.width <= 0 || mirrorView.height <= 0) return 1f
         val widthScale = mirrorView.width.toFloat() / mirrorSourceWidth
         val heightScale = mirrorView.height.toFloat() / mirrorSourceHeight
-        return if (portraitDeck || cropPreview()) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
+        // Fullscreen uses one fit transform for the mirror, cursor and injected coordinates.
+        // Center-crop is retained only for the normal portrait deck preview.
+        return if (fullscreenMode == 0 && portraitDeck) maxOf(widthScale, heightScale) else minOf(widthScale, heightScale)
     }
 
     /** Square desktop in the portrait deck fills the width (center crop); everything else fits fully. */
@@ -1203,10 +1244,12 @@ class MainActivity : Activity() {
         val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
         // Keep the whole arrow inside the preview: near the right/bottom edge the raw
         // position would push the 22x30dp view past the clipped bounds and it would vanish.
-        pointerX = (left + virtualMouse.x * scale)
-            .coerceIn(0f, (mirrorView.width - dp(22)).coerceAtLeast(0).toFloat())
-        pointerY = (top + virtualMouse.y * scale)
-            .coerceIn(0f, (mirrorView.height - dp(30)).coerceAtLeast(0).toFloat())
+        val imageRight = left + mirrorSourceWidth * scale
+        val imageBottom = top + mirrorSourceHeight * scale
+        pointerX = (left + virtualMouse.x.coerceIn(0f, (mirrorSourceWidth - 1).coerceAtLeast(0).toFloat()) * scale)
+            .coerceIn(left.coerceAtLeast(0f), (minOf(imageRight, mirrorView.width.toFloat()) - dp(22)).coerceAtLeast(left))
+        pointerY = (top + virtualMouse.y.coerceIn(0f, (mirrorSourceHeight - 1).coerceAtLeast(0).toFloat()) * scale)
+            .coerceIn(top.coerceAtLeast(0f), (minOf(imageBottom, mirrorView.height.toFloat()) - dp(30)).coerceAtLeast(top))
         pointerOverlay.translationX = pointerX
         pointerOverlay.translationY = pointerY
         if (!pointerVisible) {
