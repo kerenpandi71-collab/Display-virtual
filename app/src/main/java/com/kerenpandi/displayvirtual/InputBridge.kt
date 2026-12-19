@@ -38,9 +38,62 @@ class InputBridge(
 
     val ready: Boolean get() = displayId >= 0 && binder()?.isBinderAlive == true
 
+    private val latestHover = java.util.concurrent.atomic.AtomicReference<MotionEvent?>(null)
+    private val hoverDrainScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun motion(event: MotionEvent) {
         val snapshot = MotionEvent.obtain(event)
-        enqueue(KIND_MOTION, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
+        // Hover positions are disposable samples: retain only the newest pending one
+        // instead of letting slow Binder dispatch build up visible cursor latency.
+        if (event.actionMasked == MotionEvent.ACTION_HOVER_MOVE) {
+            latestHover.getAndSet(snapshot)?.recycle()
+            scheduleHoverDrain()
+        } else {
+            enqueue(KIND_MOTION, { parcel, flags -> snapshot.writeToParcel(parcel, flags) }) { snapshot.recycle() }
+        }
+    }
+
+    private fun scheduleHoverDrain() {
+        if (!hoverDrainScheduled.compareAndSet(false, true)) return
+        try {
+            dispatch.execute {
+                try {
+                    while (true) {
+                        val snapshot = latestHover.getAndSet(null) ?: break
+                        try { sendMotionSnapshot(snapshot) } finally { snapshot.recycle() }
+                    }
+                } finally {
+                    hoverDrainScheduled.set(false)
+                    if (latestHover.get() != null) scheduleHoverDrain()
+                }
+            }
+        } catch (t: java.util.concurrent.RejectedExecutionException) {
+            hoverDrainScheduled.set(false)
+            latestHover.getAndSet(null)?.recycle()
+        }
+    }
+
+    private fun sendMotionSnapshot(snapshot: MotionEvent) {
+        val targetDisplay = displayId
+        if (targetDisplay < 0) return
+        val data = Parcel.obtain()
+        try {
+            val service = binder()
+            if (service == null || !service.isBinderAlive) return
+            data.writeInterfaceToken(DESCRIPTOR)
+            data.writeInt(targetDisplay)
+            data.writeInt(KIND_MOTION)
+            snapshot.writeToParcel(data, 0)
+            service.transact(TRANSACTION_INJECT_EVENT, data, null, IBinder.FLAG_ONEWAY)
+        } catch (t: Throwable) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastErrorAt > 2000) {
+                lastErrorAt = now
+                log("INPUT_ERROR", android.util.Log.getStackTraceString(t))
+            }
+        } finally {
+            data.recycle()
+        }
     }
     fun key(event: KeyEvent) {
         val snapshot = KeyEvent(event)
@@ -120,6 +173,15 @@ class VirtualMouse(private val bridge: InputBridge) {
     }
 
     val pressed: Boolean get() = buttons != 0
+
+    @Synchronized
+    fun setDisplayBounds(newWidth: Int, newHeight: Int, resetPosition: Boolean = false) {
+        width = newWidth.coerceAtLeast(1)
+        height = newHeight.coerceAtLeast(1)
+        x = if (resetPosition) width / 2f else x.coerceIn(0f, (width - 1).toFloat())
+        y = if (resetPosition) height / 2f else y.coerceIn(0f, (height - 1).toFloat())
+        moveDirty = false
+    }
 
     fun moveBy(dx: Float, dy: Float) {
         x = (x + dx).coerceIn(0f, (width - 1).toFloat())
