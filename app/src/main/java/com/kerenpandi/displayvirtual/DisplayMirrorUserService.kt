@@ -150,19 +150,46 @@ class DisplayMirrorUserService : Binder() {
         }
         throw IllegalStateException("injectInputEvent tidak tersedia", lastError)
     }
-    private val displayIdSetters = HashMap<Class<*>, java.lang.reflect.Method?>()
+    private val displayIdSetters = HashMap<Class<*>, java.lang.reflect.Method>()
+
+    private fun findDisplayIdSetter(type: Class<*>): java.lang.reflect.Method {
+        var current: Class<*>? = type
+        while (current != null) {
+            val found = current.declaredMethods.firstOrNull {
+                it.name == "setDisplayId" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+            }
+            if (found != null) return found.apply { isAccessible = true }
+            current = current.superclass
+        }
+        val base = android.view.InputEvent::class.java.declaredMethods.firstOrNull {
+            it.name == "setDisplayId" && it.parameterTypes.size == 1 &&
+                it.parameterTypes[0] == Int::class.javaPrimitiveType
+        }
+        return base?.apply { isAccessible = true }
+            ?: throw NoSuchMethodException("InputEvent.setDisplayId tidak tersedia untuk ${type.name}")
+    }
 
     private fun injectEvent(event: android.view.InputEvent, displayId: Int) {
         try {
-            val setter = displayIdSetters.getOrPut(event.javaClass) {
-                runCatching {
-                    event.javaClass.getMethod("setDisplayId", Int::class.javaPrimitiveType).apply { isAccessible = true }
-                }.getOrNull()
+            require(displayId >= 0) { "displayId tidak valid: $displayId" }
+            val setter = synchronized(displayIdSetters) {
+                displayIdSetters.getOrPut(event.javaClass) { findDisplayIdSetter(event.javaClass) }
             }
-            setter?.invoke(event, displayId)
+            setter.invoke(event, displayId)
+            val getter = runCatching {
+                android.view.InputEvent::class.java.getDeclaredMethod("getDisplayId").apply { isAccessible = true }
+            }.getOrNull()
+            val actualDisplay = getter?.invoke(event) as? Int
+            if (actualDisplay != null && actualDisplay != displayId) {
+                error("Input display mismatch: target=$displayId actual=$actualDisplay")
+            }
             val (manager, inject) = injector
-            // mode 0 = INJECT_INPUT_EVENT_MODE_ASYNC: no waiting, lowest latency
-            inject.invoke(manager, event, 0)
+            // Never inject to the default display when explicit virtual-display routing failed.
+            val accepted = inject.invoke(manager, event, 0) as? Boolean ?: false
+            if (!accepted) error("InputManager menolak event untuk displayId=$displayId")
+            android.util.Log.v("DisplayVirtual", "input routed display=$displayId type=${event.javaClass.simpleName}")
+        } catch (t: Throwable) {
+            android.util.Log.e("DisplayVirtual", "input ditahan; routing display=$displayId gagal", t)
         } finally {
             if (event is android.view.MotionEvent) event.recycle()
         }
