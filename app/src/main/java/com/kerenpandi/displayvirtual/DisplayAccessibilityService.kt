@@ -61,58 +61,32 @@ class DisplayAccessibilityService : AccessibilityService() {
     }
 
     private fun applyStatusBarMode(params: WindowManager.LayoutParams, keep: Boolean) {
-        hostKeepStatusBar = keep
-        applyHostFlags(params)
+        val base = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
         if (keep && Build.VERSION.SDK_INT >= 30) {
             // The window frame stops below the phone's status bar: clock, battery and
             // notification icons stay visible and the status bar stays touchable.
-            // While host input is enabled the frame also stops above the IME, so the
-            // Android keyboard stays visible instead of hidden behind this overlay.
-            params.fitInsetsTypes = android.view.WindowInsets.Type.statusBars() or
-                if (hostInputEnabled) android.view.WindowInsets.Type.ime() else 0
+            params.flags = base
+            params.fitInsetsTypes = android.view.WindowInsets.Type.statusBars()
             params.setFitInsetsIgnoringVisibility(true)
             params.y = 0
             params.height = WindowManager.LayoutParams.MATCH_PARENT
         } else if (keep) {
             val id = resources.getIdentifier("status_bar_height", "dimen", "android")
             val top = if (id > 0) resources.getDimensionPixelSize(id) else 0
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            params.flags = base or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             params.y = top
             params.height = resources.displayMetrics.heightPixels - top
         } else {
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            params.flags = base or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             params.y = 0
             params.height = WindowManager.LayoutParams.MATCH_PARENT
             if (Build.VERSION.SDK_INT >= 30) {
-                params.fitInsetsTypes = if (hostInputEnabled) android.view.WindowInsets.Type.ime() else 0
+                params.fitInsetsTypes = 0
                 params.setFitInsetsIgnoringVisibility(true)
             }
         }
-    }
-
-    @Volatile private var hostInputEnabled = false
-    @Volatile private var hostKeepStatusBar = true
-
-    /**
-     * Temporarily make the host window focusable and shrink it above the IME so the
-     * phone's Android keyboard can be used (typing panel, text fields in sheets).
-     * Accessibility overlays sit above the IME layer, so without the IME inset fit
-     * the keyboard would open behind our opaque window and stay invisible.
-     */
-    fun setHostInput(enable: Boolean) {
-        hostInputEnabled = enable
-        val view = hostView ?: return
-        val params = hostParams ?: return
-        applyStatusBarMode(params, hostKeepStatusBar)
-        runCatching { windowManager?.updateViewLayout(view, params) }
-            .onFailure { log("ACCESSIBILITY_HOST_ERROR", android.util.Log.getStackTraceString(it)) }
-    }
-
-    private fun applyHostFlags(params: WindowManager.LayoutParams) {
-        val base = WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-        params.flags = if (hostInputEnabled) base
-            else base or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
     }
 
     fun showHost(
