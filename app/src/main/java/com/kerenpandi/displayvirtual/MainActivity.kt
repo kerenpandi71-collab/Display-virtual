@@ -1194,10 +1194,6 @@ class MainActivity : Activity() {
     private fun handlePreviewTouch(event: MotionEvent): Boolean {
         if (!inputBridge.ready || mirrorView.width <= 0) return true
         if (virtualMouse.pressed) return true
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && pointerVisible) {
-            pointerVisible = false
-            pointerOverlay.visibility = View.GONE
-        }
         val scale = previewScale()
         val left = (mirrorView.width - mirrorSourceWidth * scale) / 2f
         val top = (mirrorView.height - mirrorSourceHeight * scale) / 2f
@@ -1213,9 +1209,15 @@ class MainActivity : Activity() {
         } finally {
             copy.recycle()
         }
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
+        // Keep the arrow cursor visible and tracking the touch: hiding it on ACTION_DOWN
+        // made it vanish for the whole session, and the desktop's own pointer can sit in
+        // the cropped area below the preview, looking like it slipped off-screen.
+        if (event.actionMasked == MotionEvent.ACTION_MOVE ||
+            event.actionMasked == MotionEvent.ACTION_UP) {
             val end = previewToDisplay(event.x, event.y)
-            virtualMouse.x = end.first.toFloat(); virtualMouse.y = end.second.toFloat()
+            virtualMouse.x = end.first.toFloat()
+            virtualMouse.y = end.second.toFloat()
+            showMouseCursor()
         }
         return true
     }
